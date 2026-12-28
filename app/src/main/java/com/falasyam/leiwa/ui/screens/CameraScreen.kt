@@ -73,11 +73,14 @@ fun CameraScreen(
     onLongExposureChange: (Float) -> Unit = {},
     onMeteringChange: (com.falasyam.leiwa.model.MeteringMode) -> Unit = {},
     onToggleAeAfLock: () -> Unit = {},
-    onLockAeAfAtPoint: (Float, Float) -> Unit = { _, _ -> }
+    onLockAeAfAtPoint: (Float, Float) -> Unit = { _, _ -> },
+    onAspectRatioChange: (AspectRatioOption) -> Unit = {},
+    onTextureViewSizeChanged: (TextureView, Int, Int) -> Unit = { _, _, _ -> }
 ) {
     val haptics = LocalHapticFeedback.current
     var managingRecipe by remember { mutableStateOf<CameraRecipe?>(null) }
     var renameDraft by remember { mutableStateOf("") }
+    var showAspectMenu by remember { mutableStateOf(false) }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -119,8 +122,13 @@ fun CameraScreen(
                         .border(1.dp, LeicaBorder, RoundedCornerShape(4.dp))
                         .padding(horizontal = 6.dp, vertical = 2.dp)
                 ) {
+                    val resLabel = when {
+                        state.settings.selectedVideoHeight >= 2160 -> "4K"
+                        state.settings.selectedVideoHeight >= 1440 -> "2K"
+                        else -> "${state.settings.selectedVideoHeight}p"
+                    }
                     Text(
-                        text = if (state.currentMode == CameraMode.VIDEO) "1080p • 24 FPS" else state.settings.captureFormat.label,
+                        text = if (state.currentMode == CameraMode.VIDEO) "$resLabel • ${state.settings.selectedVideoFps}fps" else state.settings.captureFormat.label,
                         color = LeicaGray,
                         fontSize = 10.sp
                     )
@@ -128,6 +136,41 @@ fun CameraScreen(
             }
 
             Row(verticalAlignment = Alignment.CenterVertically) {
+                Box {
+                    Text(
+                        text = state.settings.aspectRatio.label.split(" ").first(),
+                        color = LeicaAmber,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .border(1.dp, LeicaBorder, RoundedCornerShape(4.dp))
+                            .clickable { showAspectMenu = true }
+                            .padding(horizontal = 6.dp, vertical = 3.dp)
+                    )
+                    DropdownMenu(
+                        expanded = showAspectMenu,
+                        onDismissRequest = { showAspectMenu = false },
+                        containerColor = LeicaSurface
+                    ) {
+                        AspectRatioOption.entries.forEach { ratio ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        ratio.label,
+                                        color = if (state.settings.aspectRatio == ratio) LeicaAmber else LeicaWhite,
+                                        fontSize = 13.sp
+                                    )
+                                },
+                                onClick = {
+                                    showAspectMenu = false
+                                    onAspectRatioChange(ratio)
+                                }
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.width(4.dp))
                 IconButton(onClick = {
                     if (state.settings.hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onCycleTimer()
@@ -195,7 +238,9 @@ fun CameraScreen(
                                 surface: android.graphics.SurfaceTexture,
                                 width: Int,
                                 height: Int
-                            ) {}
+                            ) {
+                                onTextureViewSizeChanged(tv, width, height)
+                            }
                             override fun onSurfaceTextureDestroyed(surface: android.graphics.SurfaceTexture) = true
                             override fun onSurfaceTextureUpdated(surface: android.graphics.SurfaceTexture) {}
                         }

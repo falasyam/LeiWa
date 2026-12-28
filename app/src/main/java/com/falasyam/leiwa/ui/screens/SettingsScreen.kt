@@ -69,7 +69,19 @@ fun SettingsScreen(
                 .padding(horizontal = 16.dp)
         ) {
             SectionHeader("FORMAT & KUALITAS GAMBAR")
-            InfoRow("Format Pemotretan", settings.captureFormat.label)
+            Text("Format Pemotretan", color = LeicaWhite, fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                com.falasyam.leiwa.model.CaptureFormat.entries.forEach { fmt ->
+                    FilterChip(
+                        selected = settings.captureFormat == fmt,
+                        onClick = { onUpdateSettings(settings.copy(captureFormat = fmt)) },
+                        label = { Text(fmt.label, fontSize = 11.sp) }
+                    )
+                }
+            }
             InfoRow("Rasio Aspek Default", settings.aspectRatio.label)
             ToggleRow("Watermark Frame EXIF Leica", settings.leicaWatermarkEnabled) {
                 onUpdateSettings(settings.copy(leicaWatermarkEnabled = it))
@@ -110,35 +122,49 @@ fun SettingsScreen(
                 onUpdateSettings(
                     settings.copy(
                         videoResolution = if (is4k) com.falasyam.leiwa.model.VideoResolution.UHD_4K
-                        else com.falasyam.leiwa.model.VideoResolution.FHD_1080P
+                        else com.falasyam.leiwa.model.VideoResolution.FHD_1080P,
+                        selectedVideoWidth = if (is4k) 3840 else 1920,
+                        selectedVideoHeight = if (is4k) 2160 else 1080,
+                        selectedVideoFps = 24
                     )
                 )
             }
-            
-            if (supportedVideoProfiles.isNotEmpty()) {
-                Text("Resolusi & FPS Video (Sesuai Hardware HP)", color = LeicaAmber, fontSize = 13.sp, modifier = Modifier.padding(top = 10.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 6.dp)) {
-                    supportedVideoProfiles.chunked(2).forEach { rowProfiles ->
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            rowProfiles.forEach { profile ->
-                                val selected = settings.selectedVideoWidth == profile.width &&
-                                    settings.selectedVideoHeight == profile.height &&
-                                    settings.selectedVideoFps == profile.fps
-                                FilterChip(
-                                    selected = selected,
-                                    onClick = {
-                                        onUpdateSettings(
-                                            settings.copy(
-                                                selectedVideoWidth = profile.width,
-                                                selectedVideoHeight = profile.height,
-                                                selectedVideoFps = profile.fps
-                                            )
+
+            val videoProfiles = if (supportedVideoProfiles.isNotEmpty()) supportedVideoProfiles else listOf(
+                com.falasyam.leiwa.model.VideoProfileOption(3840, 2160, 30, 38_000_000, "4K UHD • 30fps"),
+                com.falasyam.leiwa.model.VideoProfileOption(3840, 2160, 24, 32_000_000, "4K UHD • 24fps"),
+                com.falasyam.leiwa.model.VideoProfileOption(1920, 1080, 60, 24_000_000, "1080p FHD • 60fps"),
+                com.falasyam.leiwa.model.VideoProfileOption(1920, 1080, 30, 14_000_000, "1080p FHD • 30fps"),
+                com.falasyam.leiwa.model.VideoProfileOption(1920, 1080, 24, 12_000_000, "1080p FHD • 24fps"),
+                com.falasyam.leiwa.model.VideoProfileOption(1280, 720, 30, 8_000_000, "720p HD • 30fps")
+            )
+            Text("Resolusi & FPS Video (Sesuai Hardware HP)", color = LeicaAmber, fontSize = 13.sp, modifier = Modifier.padding(top = 10.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 6.dp)) {
+                videoProfiles.chunked(2).forEach { rowProfiles ->
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        rowProfiles.forEach { profile ->
+                            val selected = settings.selectedVideoWidth == profile.width &&
+                                settings.selectedVideoHeight == profile.height &&
+                                settings.selectedVideoFps == profile.fps
+                            FilterChip(
+                                selected = selected,
+                                onClick = {
+                                    onUpdateSettings(
+                                        settings.copy(
+                                            videoResolution = if (profile.width >= 3840) com.falasyam.leiwa.model.VideoResolution.UHD_4K
+                                            else com.falasyam.leiwa.model.VideoResolution.FHD_1080P,
+                                            selectedVideoWidth = profile.width,
+                                            selectedVideoHeight = profile.height,
+                                            selectedVideoFps = profile.fps
                                         )
-                                    },
-                                    label = { Text(profile.label, fontSize = 11.sp) },
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
+                                    )
+                                },
+                                label = { Text(profile.label, fontSize = 11.sp) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        if (rowProfiles.size == 1) {
+                            Spacer(modifier = Modifier.weight(1f))
                         }
                     }
                 }

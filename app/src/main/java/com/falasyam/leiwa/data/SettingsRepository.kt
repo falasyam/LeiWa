@@ -11,6 +11,7 @@ private val Context.dataStore by preferencesDataStore(name = "leiwa_settings")
 
 class SettingsRepository(private val context: Context) {
     private object Keys {
+        val CAPTURE_FORMAT = stringPreferencesKey("capture_format")
         val WATERMARK = booleanPreferencesKey("watermark_enabled")
         val VIDEO_4K = booleanPreferencesKey("video_4k_enabled")
         val VIDEO_WIDTH = intPreferencesKey("video_width")
@@ -60,6 +61,7 @@ class SettingsRepository(private val context: Context) {
 
     val settingsFlow: Flow<CameraSettings> = context.dataStore.data.map { prefs ->
         CameraSettings(
+            captureFormat = prefs[Keys.CAPTURE_FORMAT]?.let { n -> CaptureFormat.entries.find { it.name == n } } ?: CaptureFormat.RAW_PLUS_JPEG,
             leicaWatermarkEnabled = prefs[Keys.WATERMARK] ?: true,
             videoResolution = if (prefs[Keys.VIDEO_4K] == false) VideoResolution.FHD_1080P else VideoResolution.UHD_4K,
             selectedVideoWidth = prefs[Keys.VIDEO_WIDTH] ?: 3840,
@@ -235,6 +237,7 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun saveSettings(s: CameraSettings) {
         context.dataStore.edit { prefs ->
+            prefs[Keys.CAPTURE_FORMAT] = s.captureFormat.name
             prefs[Keys.WATERMARK] = s.leicaWatermarkEnabled
             prefs[Keys.VIDEO_4K] = (s.videoResolution == VideoResolution.UHD_4K)
             prefs[Keys.VIDEO_WIDTH] = s.selectedVideoWidth

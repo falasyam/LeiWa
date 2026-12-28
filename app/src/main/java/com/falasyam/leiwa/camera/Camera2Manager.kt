@@ -5,6 +5,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.graphics.*
 import android.hardware.camera2.*
+import android.hardware.camera2.params.ColorSpaceTransform
 import android.hardware.camera2.params.MeteringRectangle
 import android.hardware.camera2.params.OutputConfiguration
 import android.hardware.camera2.params.RggbChannelVector
@@ -42,7 +43,8 @@ import kotlin.math.pow
 
 class Camera2Manager(
     private val context: Context,
-    private val onStatusMessage: (String) -> Unit
+    private val onStatusMessage: (String) -> Unit,
+    private val onCapabilitiesReady: (List<VideoProfileOption>, String) -> Unit = { _, _ -> }
 ) {
     private val cameraManager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
     private val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
@@ -80,6 +82,10 @@ class Camera2Manager(
 
     private var sensorArraySize: Rect? = null
     private var supportsRaw: Boolean = false
+    private var supportsManualSensor: Boolean = false
+    private var previewSize: Size = Size(1920, 1080)
+    private var useLogicalZoomForUltrawide: Boolean = false
+    private var ultrawideZoomRatio: Float = 0.6f
 
     init {
         shutterSound.load(MediaActionSound.SHUTTER_CLICK)
@@ -126,8 +132,13 @@ class Camera2Manager(
         sensorArraySize = characteristics?.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
         val caps = characteristics?.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES) ?: intArrayOf()
         supportsRaw = caps.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_RAW)
+        supportsManualSensor = caps.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR)
 
         setupImageReaders()
+
+        val profiles = getSupportedVideoProfiles()
+        val diagnostics = getSensorDiagnostics()
+        mainHandler.post { onCapabilitiesReady(profiles, diagnostics) }
 
         try {
             cameraManager.openCamera(id, object : CameraDevice.StateCallback() {
@@ -155,9 +166,18 @@ class Camera2Manager(
     private fun findCameraIdForFacing(facing: CameraLensFacing): String? {
         val backCameras = mutableListOf<Pair<String, Float>>()
         var frontCameraId: String? = null
+        useLogicalZoomForUltrawide = false
 
         for (id in cameraManager.cameraIdList) {
-            val chars = cameraManager.getCameraCharacteristics(id)
+            val chars = try {
+                cameraManager.getCameraCharacteristics(id)
+            } catch (_: Exception) {
+                continue
+            }
+            val caps = chars.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES) ?: intArrayOf()
+            if (!caps.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_BACKWARD_COMPATIBLE)) continue
+            if (caps.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_MONOCHROME)) continue
+
             val lensFacing = chars.get(CameraCharacteristics.LENS_FACING)
             val focalLengths = chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
             val minFocal = focalLengths?.minOrNull() ?: 4.0f
@@ -169,11 +189,75 @@ class Camera2Manager(
             }
         }
 
-        return when (facing) {
-            CameraLensFacing.FRONT -> frontCameraId ?: backCameras.firstOrNull()?.first
-            CameraLensFacing.BACK_ULTRAWIDE -> backCameras.minByOrNull { it.second }?.first
-            CameraLensFacing.BACK_MAIN -> backCameras.maxByOrNull { it.second }?.first
+        // Fallback if cameraIdList had no explicit backward-compatible entries
+        if (backCameras.isEmpty()) {
+            for (id in cameraManager.cameraIdList) {
+                val chars = cameraManager.getCameraCharacteristics(id)
+                val lensFacing = chars.get(CameraCharacteristics.LENS_FACING)
+                val minFocal = chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.minOrNull() ?: 4.0f
+                if (lensFacing == CameraCharacteristics.LENS_FACING_BACK) backCameras.add(Pair(id, minFocal))
+                else if (lensFacing == CameraCharacteristics.LENS_FACING_FRONT && frontCameraId == null) frontCameraId = id
+            }
         }
+
+        val mainCam = backCameras.maxByOrNull { it.second }
+        val uwCam = backCameras.minByOrNull { it.second }
+
+        return when (facing) {
+            CameraLensFacing.FRONT -> frontCameraId ?: mainCam?.first
+            CameraLensFacing.BACK_ULTRAWIDE -> {
+                val hasDistinctUw = mainCam != null && uwCam != null && uwCam.first != mainCam.first && uwCam.second < mainCam.second * 0.85f
+                if (hasDistinctUw) {
+                    uwCam!!.first
+                } else {
+                    // Check if logical back camera supports zoom ratio < 1.0x (Android 11+)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && mainCam != null) {
+                        val mainChars = cameraManager.getCameraCharacteristics(mainCam.first)
+                        val zoomRange = mainChars.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)
+                        if (zoomRange != null && zoomRange.lower < 0.9f) {
+                            useLogicalZoomForUltrawide = true
+                            ultrawideZoomRatio = zoomRange.lower
+                        }
+                    }
+                    mainCam?.first ?: uwCam?.first
+                }
+            }
+            CameraLensFacing.BACK_MAIN -> mainCam?.first
+        }
+    }
+
+    private fun chooseOptimalPreviewSize(textureView: TextureView): Size {
+        val map = characteristics?.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+            ?: return Size(1920, 1080)
+        val sizes = map.getOutputSizes(SurfaceTexture::class.java)?.toList()
+            ?: return Size(1920, 1080)
+        val targetRatio = 4f / 3f
+        val candidates = sizes.filter { it.width in 640..1920 && it.height in 480..1440 }
+        return candidates
+            .minByOrNull { kotlin.math.abs((it.width.toFloat() / it.height.toFloat()) - targetRatio) * 1000f - it.width.toFloat() * 0.01f }
+            ?: sizes.firstOrNull { it.width <= 1920 }
+            ?: Size(1920, 1080)
+    }
+
+    fun configurePreviewTransform(textureView: TextureView, viewWidth: Int, viewHeight: Int) {
+        if (viewWidth <= 0 || viewHeight <= 0) return
+        val bufW = previewSize.width.toFloat()
+        val bufH = previewSize.height.toFloat()
+        val sensorOrientation = characteristics?.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
+        val swapped = (sensorOrientation == 90 || sensorOrientation == 270)
+        val rotatedW = if (swapped) bufH else bufW
+        val rotatedH = if (swapped) bufW else bufH
+
+        val scale = maxOf(viewWidth.toFloat() / rotatedW, viewHeight.toFloat() / rotatedH)
+        val scaledW = rotatedW * scale
+        val scaledH = rotatedH * scale
+        val dx = (viewWidth - scaledW) / 2f
+        val dy = (viewHeight - scaledH) / 2f
+
+        val matrix = Matrix()
+        matrix.setScale(scaledW / viewWidth.toFloat(), scaledH / viewHeight.toFloat())
+        matrix.postTranslate(dx, dy)
+        mainHandler.post { textureView.setTransform(matrix) }
     }
 
     private fun setupImageReaders() {
@@ -193,7 +277,9 @@ class Camera2Manager(
     private fun createPreviewSession(textureView: TextureView) {
         val camera = cameraDevice ?: return
         val texture = textureView.surfaceTexture ?: return
-        texture.setDefaultBufferSize(1920, 1080)
+        previewSize = chooseOptimalPreviewSize(textureView)
+        texture.setDefaultBufferSize(previewSize.width, previewSize.height)
+        configurePreviewTransform(textureView, textureView.width, textureView.height)
         val previewSurface = Surface(texture)
 
         val surfaces = mutableListOf(previewSurface)
@@ -203,6 +289,9 @@ class Camera2Manager(
         previewRequestBuilder = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
             addTarget(previewSurface)
             set(CaptureRequest.CONTROL_MODE, CameraMetadata.CONTROL_MODE_AUTO)
+            if (currentLensFacing == CameraLensFacing.BACK_ULTRAWIDE && useLogicalZoomForUltrawide && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                set(CaptureRequest.CONTROL_ZOOM_RATIO, ultrawideZoomRatio)
+            }
         }
 
         configureSession(camera, surfaces, object : CameraCaptureSession.StateCallback() {
@@ -280,25 +369,53 @@ class Camera2Manager(
                 builder.set(CaptureRequest.CONTROL_AE_REGIONS, arrayOf(mRect))
             }
         }
-        if (isManual) {
+        val chars = characteristics
+        if (isManual && supportsManualSensor) {
             builder.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_OFF)
-            builder.set(CaptureRequest.SENSOR_SENSITIVITY, iso)
-            val expNanos = if (longExposureSeconds > 0f) {
-                    (longExposureSeconds * 1_000_000_000L).toLong()
-                } else if (longExposureSeconds < 0f) {
-                    30_000_000_000L // Bulb mode max 30s safe cap
-                } else {
-                    1_000_000_000L / max(1, shutterDenominator)
-                }
-                builder.set(CaptureRequest.SENSOR_EXPOSURE_TIME, expNanos)
-            builder.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_OFF)
-            builder.set(CaptureRequest.LENS_FOCUS_DISTANCE, focusDistance)
+            val isoRange = chars?.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)
+            val safeIso = if (isoRange != null) iso.coerceIn(isoRange.lower, isoRange.upper) else iso.coerceIn(50, 3200)
+            builder.set(CaptureRequest.SENSOR_SENSITIVITY, safeIso)
+
+            val rawExpNanos = if (longExposureSeconds > 0f) {
+                (longExposureSeconds * 1_000_000_000L).toLong()
+            } else if (longExposureSeconds < 0f) {
+                100_000_000L // Cap live preview at 1/10s to prevent viewfinder freeze
+            } else {
+                1_000_000_000L / max(1, shutterDenominator)
+            }
+            val expRange = chars?.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)
+            val previewCap = 100_000_000L // 1/10s max for smooth live preview
+            val safeExp = rawExpNanos
+                .coerceAtMost(previewCap)
+                .let { if (expRange != null) it.coerceIn(expRange.lower, expRange.upper) else it.coerceAtLeast(100_000L) }
+            builder.set(CaptureRequest.SENSOR_EXPOSURE_TIME, safeExp)
+
+            val minFocusDist = chars?.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
+            if (minFocusDist > 0f) {
+                builder.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_OFF)
+                builder.set(CaptureRequest.LENS_FOCUS_DISTANCE, focusDistance.coerceIn(0f, minFocusDist))
+            } else {
+                builder.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
+            }
+
             builder.set(CaptureRequest.CONTROL_AWB_MODE, CameraMetadata.CONTROL_AWB_MODE_OFF)
             builder.set(CaptureRequest.COLOR_CORRECTION_MODE, CameraMetadata.COLOR_CORRECTION_MODE_TRANSFORM_MATRIX)
+            builder.set(
+                CaptureRequest.COLOR_CORRECTION_TRANSFORM,
+                ColorSpaceTransform(
+                    intArrayOf(
+                        1, 1, 0, 1, 0, 1,
+                        0, 1, 1, 1, 0, 1,
+                        0, 1, 0, 1, 1, 1
+                    )
+                )
+            )
             builder.set(CaptureRequest.COLOR_CORRECTION_GAINS, kelvinToRggb(whiteBalanceKelvin))
         } else {
             builder.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_ON)
-            builder.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, ev)
+            val evRange = chars?.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)
+            val safeEv = if (evRange != null) ev.coerceIn(evRange.lower, evRange.upper) else ev
+            builder.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, safeEv)
             builder.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
             builder.set(CaptureRequest.CONTROL_AWB_MODE, CameraMetadata.CONTROL_AWB_MODE_AUTO)
         }
@@ -308,13 +425,25 @@ class Camera2Manager(
             if (flashEnabled) CameraMetadata.FLASH_MODE_TORCH else CameraMetadata.FLASH_MODE_OFF
         )
 
-        sensorArraySize?.let { rect ->
-            val clampedZoom = zoomRatio.coerceIn(1.0f, 5.0f)
-            val cropW = (rect.width() / clampedZoom).toInt()
-            val cropH = (rect.height() / clampedZoom).toInt()
-            val left = (rect.width() - cropW) / 2
-            val top = (rect.height() - cropH) / 2
-            builder.set(CaptureRequest.SCALER_CROP_REGION, Rect(left, top, left + cropW, top + cropH))
+        val effectiveZoom = if (currentLensFacing == CameraLensFacing.BACK_ULTRAWIDE && useLogicalZoomForUltrawide) {
+            ultrawideZoomRatio
+        } else {
+            zoomRatio
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val zRange = chars?.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)
+            if (zRange != null) {
+                builder.set(CaptureRequest.CONTROL_ZOOM_RATIO, effectiveZoom.coerceIn(zRange.lower, zRange.upper))
+            }
+        } else {
+            sensorArraySize?.let { rect ->
+                val clampedZoom = effectiveZoom.coerceIn(1.0f, 5.0f)
+                val cropW = (rect.width() / clampedZoom).toInt()
+                val cropH = (rect.height() / clampedZoom).toInt()
+                val left = (rect.width() - cropW) / 2
+                val top = (rect.height() - cropH) / 2
+                builder.set(CaptureRequest.SCALER_CROP_REGION, Rect(left, top, left + cropW, top + cropH))
+            }
         }
 
         updatePreview()
@@ -425,11 +554,28 @@ class Camera2Manager(
             else -> "LEGACY"
         }
         val profilesCount = getSupportedVideoProfiles().size
+        val zoomRangeStr = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val zr = chars.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)
+            if (zr != null) "${"%.2f".format(zr.lower)}x - ${"%.1f".format(zr.upper)}x" else "1.0x"
+        } else {
+            "Legacy crop"
+        }
+        val lensDetails = cameraManager.cameraIdList.joinToString("; ") { cid ->
+            try {
+                val c = cameraManager.getCameraCharacteristics(cid)
+                val f = c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.minOrNull()
+                val dir = if (c.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_FRONT) "F" else "B"
+                "$cid($dir:${f?.let { "%.2f".format(it) } ?: "?"}mm)"
+            } catch (_: Exception) { cid }
+        }
         return buildString {
-            appendLine("Camera ID Aktif: $id (Daftar: $lensIds)")
-            appendLine("Hardware Level: $hwLevel")
+            appendLine("Camera ID Aktif: $id (${currentLensFacing.label})")
+            appendLine("Semua Lensa: $lensDetails")
+            appendLine("Hardware Level: $hwLevel • Manual Sensor: ${if (supportsManualSensor) "Ya" else "Tidak"}")
             appendLine("Dukungan RAW DNG: ${if (supportsRaw) "Ya" else "Tidak"}")
             appendLine("Rentang ISO: ${isoRange?.lower ?: "?"} - ${isoRange?.upper ?: "?"}")
+            appendLine("Zoom Ratio Range: $zoomRangeStr (UW logical: ${if (useLogicalZoomForUltrawide) "Ya" else "Tidak"})")
+            appendLine("Preview Buffer: ${previewSize.width}x${previewSize.height}")
             appendLine("Min Focus Dist: ${minFocus ?: 0f} dioptri")
             appendLine("Profil Video Terdeteksi: $profilesCount opsi")
         }

@@ -75,11 +75,20 @@ class MainActivity : ComponentActivity() {
                 var editingUri by remember { mutableStateOf<Uri?>(null) }
 
                 remember {
-                    cameraManager = Camera2Manager(this@MainActivity) { msg ->
-                        runOnUiThread {
-                            uiState = uiState.copy(lastCapturedInfo = msg)
+                    cameraManager = Camera2Manager(
+                        context = this@MainActivity,
+                        onStatusMessage = { msg ->
+                            runOnUiThread {
+                                uiState = uiState.copy(lastCapturedInfo = msg)
+                            }
+                        },
+                        onCapabilitiesReady = { profiles, diagnostics ->
+                            uiState = uiState.copy(
+                                supportedVideoProfiles = profiles,
+                                sensorDiagnostics = diagnostics
+                            )
                         }
-                    }
+                    )
                     horizonSensor = HorizonLevelSensor(this@MainActivity) { angle, _, isLevel ->
                         uiState = uiState.copy(horizonAngleDegrees = angle, isHorizonLevel = isLevel)
                     }
@@ -566,6 +575,16 @@ class MainActivity : ComponentActivity() {
                                 supportedVideoProfiles = cameraManager.getSupportedVideoProfiles(),
                                 sensorDiagnostics = cameraManager.getSensorDiagnostics()
                             )
+                        },
+                        onAspectRatioChange = { ratio ->
+                            val updated = uiState.settings.copy(aspectRatio = ratio)
+                            uiState = uiState.copy(settings = updated)
+                            coroutineScope.launch { settingsRepo.saveSettings(updated) }
+                        },
+                        onTextureViewSizeChanged = { tv, w, h ->
+                            if (::cameraManager.isInitialized) {
+                                cameraManager.configurePreviewTransform(tv, w, h)
+                            }
                         },
                         onSaveRecipe = { recipeName ->
                             val newRecipe = CameraRecipe(
