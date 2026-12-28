@@ -111,9 +111,7 @@ fun AboutScreen(
                     val dir = File(context.getExternalFilesDir(null), "logs")
                     val latest = dir.listFiles()?.maxByOrNull { it.lastModified() }
                     logContent = if (latest != null) {
-                        "File: ${latest.name}
-
-${latest.readText().take(2500)}"
+                        "File: ${latest.name}\n\n${latest.readText().take(2500)}"
                     } else {
                         "Tidak ada log crash tercatat."
                     }

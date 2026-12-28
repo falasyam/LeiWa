@@ -53,6 +53,8 @@ fun DarkroomEditorScreen(
     var addGrain by remember { mutableStateOf(false) }
     var addVignette by remember { mutableStateOf(false) }
     var addWatermark by remember { mutableStateOf(false) }
+    var enableLightLeak by remember { mutableStateOf(false) }
+    var enableFilmFrame35mm by remember { mutableStateOf(false) }
     var cropMode by remember { mutableStateOf("Asli") }
     var isSaving by remember { mutableStateOf(false) }
 
@@ -177,6 +179,22 @@ fun DarkroomEditorScreen(
                 ) {
                     Text("Watermark LeiWa Frame", color = LeicaWhite, fontSize = 13.sp)
                     Switch(checked = addWatermark, onCheckedChange = { addWatermark = it })
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Light Leak Analog", color = LeicaWhite, fontSize = 13.sp)
+                    Switch(checked = enableLightLeak, onCheckedChange = { enableLightLeak = it })
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Bingkai Film 35mm", color = LeicaWhite, fontSize = 13.sp)
+                    Switch(checked = enableFilmFrame35mm, onCheckedChange = { enableFilmFrame35mm = it })
                 }
             }
         }

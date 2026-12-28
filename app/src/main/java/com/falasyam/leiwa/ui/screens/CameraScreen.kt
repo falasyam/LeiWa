@@ -744,6 +744,40 @@ fun CameraScreen(
             }
         }
     }
+
+    managingRecipe?.let { recipe ->
+        AlertDialog(
+            onDismissRequest = { managingRecipe = null },
+            containerColor = LeicaSurface,
+            title = { Text("Kelola Recipe", color = LeicaWhite) },
+            text = {
+                OutlinedTextField(
+                    value = renameDraft,
+                    onValueChange = { renameDraft = it },
+                    label = { Text("Nama Recipe", fontSize = 12.sp) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val clean = renameDraft.trim()
+                    if (clean.isNotEmpty()) onRenameRecipe(recipe, clean)
+                    managingRecipe = null
+                }) {
+                    Text("Simpan", color = LeicaAmber)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    onDeleteRecipe(recipe)
+                    managingRecipe = null
+                }) {
+                    Text("Hapus", color = LeicaRed)
+                }
+            }
+        )
+    }
 }
 
 private fun formatTime(seconds: Int): String {
@@ -760,22 +794,7 @@ private fun ProControlsPanel(
     onEvChanged: (Int) -> Unit,
     onFocusChanged: (Float) -> Unit,
     onWbChanged: (Int) -> Unit,
-    onToggleBkt: () -> Unit,
-    onCycleTimer: () -> Unit,
-    onTapToFocus: (Float, Float) -> Unit,
-    onPinchZoom: (Float) -> Unit,
-    onApplyRecipe: (CameraRecipe) -> Unit = {},
-    onSaveRecipe: (String) -> Unit = {},
-    onDeleteRecipe: (CameraRecipe) -> Unit = {},
-    onRenameRecipe: (CameraRecipe, String) -> Unit = { _, _ -> },
-    onToggleInterval: () -> Unit = {},
-    onBurstStart: () -> Unit = {},
-    onBurstStop: () -> Unit = {},
-    onGlSurfaceReady: (android.graphics.SurfaceTexture) -> Unit = {},
-    onLongExposureChange: (Float) -> Unit = {},
-    onMeteringChange: (com.falasyam.leiwa.model.MeteringMode) -> Unit = {},
-    onToggleAeAfLock: () -> Unit = {},
-    onLockAeAfAtPoint: (Float, Float) -> Unit = { _, _ -> }
+    onToggleBkt: () -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -880,38 +899,4 @@ private fun VideoControlsStrip(state: CameraUiState) {
         )
         Text("Stereo 48kHz", color = LeicaAmber, fontSize = 12.sp)
     }
-    managingRecipe?.let { recipe ->
-        AlertDialog(
-            onDismissRequest = { managingRecipe = null },
-            containerColor = LeicaSurface,
-            title = { Text("Kelola Recipe", color = LeicaWhite) },
-            text = {
-                OutlinedTextField(
-                    value = renameDraft,
-                    onValueChange = { renameDraft = it },
-                    label = { Text("Nama Recipe", fontSize = 12.sp) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    val clean = renameDraft.trim()
-                    if (clean.isNotEmpty()) onRenameRecipe(recipe, clean)
-                    managingRecipe = null
-                }) {
-                    Text("Simpan", color = LeicaAmber)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    onDeleteRecipe(recipe)
-                    managingRecipe = null
-                }) {
-                    Text("Hapus", color = LeicaRed)
-                }
-            }
-        )
-    }
-
 }

@@ -31,6 +31,7 @@ import androidx.exifinterface.media.ExifInterface
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.segmentation.subject.SubjectSegmentation
 import com.google.mlkit.vision.segmentation.subject.SubjectSegmenterOptions
+import com.falasyam.leiwa.camera.audio.AudioGainRecorder
 import com.falasyam.leiwa.model.*
 import java.io.File
 import java.text.SimpleDateFormat
@@ -260,7 +261,9 @@ class Camera2Manager(
         focusDistance: Float,
         whiteBalanceKelvin: Int,
         zoomRatio: Float,
-        flashEnabled: Boolean
+        flashEnabled: Boolean,
+        meteringMode: MeteringMode = MeteringMode.MATRIX,
+        longExposureSeconds: Float = 0f
     ) {
         val builder = previewRequestBuilder ?: return
         // Metering Mode Region helper

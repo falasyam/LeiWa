@@ -44,10 +44,10 @@ object CubeLutParser {
                         return@forEachLine
                     }
                     if (line.startsWith("LUT_3D_SIZE")) {
-                        size = line.split(Regex("\s+")).lastOrNull()?.toIntOrNull() ?: 0
+                        size = line.split(Regex("\\s+")).lastOrNull()?.toIntOrNull() ?: 0
                         return@forEachLine
                     }
-                    val parts = line.split(Regex("\s+"))
+                    val parts = line.split(Regex("\\s+"))
                     if (parts.size >= 3) {
                         val r = parts[0].toFloatOrNull()
                         val g = parts[1].toFloatOrNull()

@@ -80,7 +80,7 @@ class MainActivity : ComponentActivity() {
                             uiState = uiState.copy(lastCapturedInfo = msg)
                         }
                     }
-                    horizonSensor = HorizonLevelSensor(this@MainActivity) { angle, isLevel ->
+                    horizonSensor = HorizonLevelSensor(this@MainActivity) { angle, _, isLevel ->
                         uiState = uiState.copy(horizonAngleDegrees = angle, isHorizonLevel = isLevel)
                     }
                     horizonSensor.start()
@@ -365,37 +365,6 @@ class MainActivity : ComponentActivity() {
                                 flashEnabled = next
                             )
                         },
-                        volumeShutterAction = {
-                    if (::cameraManager.isInitialized) {
-                        if (uiState.settings.shutterSoundEnabled) com.falasyam.leiwa.camera.audio.LeicaShutterSoundPlayer.play(uiState.settings.leicaShutterSoundType)
-                                cameraManager.capturePhoto(
-                            look = uiState.activeLook,
-                            lens = uiState.activeLens,
-                            format = uiState.settings.captureFormat,
-                            isManual = uiState.isManualMode,
-                            iso = uiState.iso,
-                            shutterDenominator = uiState.shutterSpeedDenominator,
-                            focusDistance = uiState.focusDistance,
-                            whiteBalanceKelvin = uiState.whiteBalanceKelvin,
-                            bracketingEnabled = uiState.bracketingEnabled,
-                            applyPortraitBokeh = uiState.currentMode == CameraMode.POTRET && uiState.settings.bokehSimulation,
-                            portraitAperture = uiState.portraitAperture,
-                            isNightMode = uiState.currentMode == CameraMode.MALAM,
-                            classicVignette = uiState.settings.classicVignette,
-                            filmGrainEnabled = uiState.settings.filmGrainEnabled,
-                                    customLutUri = uiState.settings.customLutUri,
-                                    aspectRatio = uiState.settings.aspectRatio,
-                                    meteringMode = uiState.settings.meteringMode,
-                                    longExposureSeconds = uiState.longExposureSeconds,
-                            watermarkEnabled = uiState.settings.leicaWatermarkEnabled,
-                            watermarkStyle = uiState.settings.watermarkStyle,
-                            watermarkSignature = uiState.settings.watermarkSignature,
-                            shutterSoundEnabled = uiState.settings.shutterSoundEnabled,
-                            geotaggingEnabled = uiState.settings.geotaggingEnabled,
-                            onSaved = { info -> runOnUiThread { uiState = uiState.copy(lastCapturedInfo = info) } }
-                        )
-                    }
-                }
                         onShutterClick = {
                             if (uiState.currentMode == CameraMode.VIDEO) {
                                 if (uiState.isRecordingVideo) {

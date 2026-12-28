@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.Uri
-import android.media.ExifInterface
 import android.provider.MediaStore
 import com.falasyam.leiwa.camera.ContactSheetGenerator
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -43,6 +42,7 @@ import androidx.compose.ui.res.stringResource
 import com.falasyam.leiwa.R
 import com.falasyam.leiwa.ui.theme.*
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 data class MediaItem(
@@ -57,6 +57,7 @@ data class MediaItem(
 @Composable
 fun GalleryScreen(onBack: () -> Unit, onEditPhoto: (Uri) -> Unit = {}) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var items by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     var selectedFilter by remember { mutableStateOf("Semua") }
     var multiSelectMode by remember { mutableStateOf(false) }
@@ -456,12 +457,7 @@ private fun readExifInfo(context: Context, uri: Uri, name: String): String {
             val aperture = exif.getAttribute(ExifInterface.TAG_F_NUMBER) ?: "-"
             val latLong = exif.latLong
             val gps = if (latLong != null) "${"%.5f".format(latLong[0])}, ${"%.5f".format(latLong[1])}" else "Tidak ada"
-            "File: $name
-Kamera: $make $model
-ISO: $iso
-Shutter: $exposure
-Aperture: f/$aperture
-GPS: $gps"
+            "File: $name\nKamera: $make $model\nISO: $iso\nShutter: $exposure\nAperture: f/$aperture\nGPS: $gps"
         } ?: "Tidak dapat membaca EXIF"
     } catch (e: Exception) {
         "Gagal membaca EXIF: ${e.message}"

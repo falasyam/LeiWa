@@ -4,6 +4,9 @@ import android.content.Context
 import android.graphics.*
 import androidx.exifinterface.media.ExifInterface
 import com.falasyam.leiwa.model.LeitzLookProfile
+import com.falasyam.leiwa.model.WatermarkFontStyle
+import com.falasyam.leiwa.model.WatermarkFrameColor
+import com.falasyam.leiwa.model.WatermarkPosition
 import com.falasyam.leiwa.model.WatermarkStyle
 import java.io.ByteArrayInputStream
 import kotlin.random.Random

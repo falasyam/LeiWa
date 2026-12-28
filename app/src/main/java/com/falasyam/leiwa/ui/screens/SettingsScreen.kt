@@ -272,7 +272,7 @@ fun SettingsScreen(
                 }
             }
             
-            HorizontalDivider(color = LeicaDarkGray, modifier = Modifier.padding(vertical = 8.dp))
+            HorizontalDivider(color = LeicaBorder, modifier = Modifier.padding(vertical = 8.dp))
             Text("Karakter & Gimmick Leica M", color = LeicaRed, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             ToggleRow("Rangefinder Split-Image Patch (MF)", settings.rangefinderPatchEnabled) {
                 onUpdateSettings(settings.copy(rangefinderPatchEnabled = it))
@@ -299,10 +299,8 @@ fun SettingsScreen(
                     )
                 }
             }
-            HorizontalDivider(color = LeicaDarkGray, modifier = Modifier.padding(vertical = 8.dp))
+            HorizontalDivider(color = LeicaBorder, modifier = Modifier.padding(vertical = 8.dp))
 
-            
-            HorizontalDivider(color = LeicaDarkGray, modifier = Modifier.padding(vertical = 8.dp))
             Text("Kustomisasi Watermark & Bingkai", color = LeicaAmber, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             Row(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 WatermarkFrameColor.entries.forEach { fc ->
