@@ -61,27 +61,69 @@ object ColorGrading {
         look: LeitzLookProfile,
         customLutUri: String?,
         applyVignette: Boolean = true,
-        applyGrain: Boolean = false
+        applyGrain: Boolean = false,
+        applyToneCurve: Boolean = true,
+        applyHalation: Boolean = false
     ): Bitmap {
         val base = if (!customLutUri.isNullOrBlank()) {
             val lut = CubeLutParser.parseFromUri(context, customLutUri)
             if (lut != null) CubeLutParser.applyLutToBitmap(source, lut) else source
         } else source
-        return applyLeitzLook(base, look, applyVignette, applyGrain)
+        return applyLeitzLook(base, look, applyVignette, applyGrain, applyToneCurve, applyHalation)
     }
 
     fun applyLeitzLook(
         source: Bitmap,
         look: LeitzLookProfile,
         applyVignette: Boolean = true,
-        applyGrain: Boolean = false
+        applyGrain: Boolean = false,
+        applyToneCurve: Boolean = true,
+        applyHalation: Boolean = false
     ): Bitmap {
         val output = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(output)
+        val cm = buildColorMatrix(look)
+        if (applyToneCurve) {
+            val c = 1.08f
+            val t = (-0.5f * c + 0.5f) * 255f
+            cm.postConcat(
+                ColorMatrix(
+                    floatArrayOf(
+                        c, 0f, 0f, 0f, t,
+                        0f, c, 0f, 0f, t,
+                        0f, 0f, c, 0f, t,
+                        0f, 0f, 0f, 1f, 0f
+                    )
+                )
+            )
+        }
         val paint = Paint().apply {
-            colorFilter = ColorMatrixColorFilter(buildColorMatrix(look))
+            colorFilter = ColorMatrixColorFilter(cm)
         }
         canvas.drawBitmap(source, 0f, 0f, paint)
+
+        if (applyHalation) {
+            val smallW = (source.width / 8).coerceAtLeast(16)
+            val smallH = (source.height / 8).coerceAtLeast(16)
+            val small = Bitmap.createScaledBitmap(output, smallW, smallH, true)
+            val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                colorFilter = ColorMatrixColorFilter(
+                    ColorMatrix(
+                        floatArrayOf(
+                            1.45f, 0f, 0f, 0f, -155f,
+                            0f, 0.55f, 0f, 0f, -110f,
+                            0f, 0f, 0.18f, 0f, -90f,
+                            0f, 0f, 0f, 0.42f, 0f
+                        )
+                    )
+                )
+                xfermode = PorterDuffXfermode(PorterDuff.Mode.SCREEN)
+            }
+            val upscaled = Bitmap.createScaledBitmap(small, source.width, source.height, true)
+            canvas.drawBitmap(upscaled, 0f, 0f, glowPaint)
+            if (small != output) small.recycle()
+            if (upscaled != output) upscaled.recycle()
+        }
 
         if (applyVignette) {
             val cx = source.width / 2f

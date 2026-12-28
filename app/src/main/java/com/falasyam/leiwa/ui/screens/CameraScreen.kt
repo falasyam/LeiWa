@@ -269,7 +269,22 @@ fun CameraScreen(
                 modifier = Modifier.fillMaxSize(),
                 update = { tv ->
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        val filter = ColorMatrixColorFilter(ColorGrading.buildColorMatrix(state.activeLook))
+                        val cm = ColorGrading.buildColorMatrix(state.activeLook)
+                        if (state.settings.viewfinderToneCurveEnabled) {
+                            val c = 1.08f
+                            val t = (-0.5f * c + 0.5f) * 255f
+                            cm.postConcat(
+                                android.graphics.ColorMatrix(
+                                    floatArrayOf(
+                                        c, 0f, 0f, 0f, t,
+                                        0f, c, 0f, 0f, t,
+                                        0f, 0f, c, 0f, t,
+                                        0f, 0f, 0f, 1f, 0f
+                                    )
+                                )
+                            )
+                        }
+                        val filter = ColorMatrixColorFilter(cm)
                         tv.setRenderEffect(RenderEffect.createColorFilterEffect(filter))
                     }
                 }

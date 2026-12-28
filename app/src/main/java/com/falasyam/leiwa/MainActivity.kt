@@ -65,15 +65,60 @@ class MainActivity : ComponentActivity() {
                         uiState = uiState.copy(customRecipes = savedRecipes)
                     }
                 }
+                var appliedDefaults by remember { mutableStateOf(false) }
                 LaunchedEffect(Unit) {
                     settingsRepo.settingsFlow.collect { savedSettings ->
                         volumeShutterEnabledFlag = savedSettings.volumeShutterEnabled
-                        uiState = uiState.copy(settings = savedSettings)
+                        if (!appliedDefaults) {
+                            appliedDefaults = true
+                            uiState = uiState.copy(
+                                settings = savedSettings,
+                                activeLook = savedSettings.defaultLook,
+                                activeLens = savedSettings.defaultLens
+                            )
+                        } else {
+                            uiState = uiState.copy(settings = savedSettings)
+                        }
                     }
                 }
                 var currentScreen by remember { mutableStateOf("camera") }
                 var editingUri by remember { mutableStateOf<Uri?>(null) }
                 var latestThumbnail by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+
+                LaunchedEffect(Unit) {
+                    val thumb = withContext(Dispatchers.IO) {
+                        try {
+                            val proj = arrayOf(
+                                android.provider.MediaStore.Images.Media._ID,
+                                android.provider.MediaStore.Images.Media.DATE_ADDED
+                            )
+                            val sort = "${android.provider.MediaStore.Images.Media.DATE_ADDED} DESC"
+                            contentResolver.query(
+                                android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                                proj,
+                                "${android.provider.MediaStore.Images.Media.RELATIVE_PATH} LIKE ?",
+                                arrayOf("%LeicaCam%"),
+                                sort
+                            )?.use { c ->
+                                if (c.moveToFirst()) {
+                                    val id = c.getLong(0)
+                                    val uri = android.content.ContentUris.withAppendedId(
+                                        android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                                        id
+                                    )
+                                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                                        contentResolver.loadThumbnail(uri, android.util.Size(128, 128), null)
+                                    } else null
+                                } else null
+                            }
+                        } catch (_: Exception) {
+                            null
+                        }
+                    }
+                    if (thumb != null && latestThumbnail == null) {
+                        latestThumbnail = thumb
+                    }
+                }
 
                 LaunchedEffect(uiState.lastCapturedInfo) {
                     if (uiState.lastCapturedInfo != null) {
@@ -410,6 +455,7 @@ class MainActivity : ComponentActivity() {
                                         videoHeight = uiState.settings.selectedVideoHeight,
                                         videoFps = uiState.settings.selectedVideoFps,
                                         videoSlowShutter = uiState.settings.videoSlowShutter,
+                                        slowMotionEnabled = uiState.settings.slowMotionEnabled,
                                         videoBitrate = uiState.supportedVideoProfiles.find {
                                             it.width == uiState.settings.selectedVideoWidth &&
                                             it.height == uiState.settings.selectedVideoHeight &&
@@ -482,6 +528,13 @@ class MainActivity : ComponentActivity() {
                                     watermarkEnabled = uiState.settings.leicaWatermarkEnabled,
                                     watermarkStyle = uiState.settings.watermarkStyle,
                                     watermarkSignature = uiState.settings.watermarkSignature,
+                                    watermarkFrameColor = uiState.settings.watermarkFrameColor,
+                                    watermarkPosition = uiState.settings.watermarkPosition,
+                                    watermarkFontStyle = uiState.settings.watermarkFontStyle,
+                                    toneCurveEnabled = uiState.settings.toneCurveEnabled,
+                                    vintageHalationEnabled = uiState.settings.vintageHalationEnabled,
+                                    vintageSwirlyBokehEnabled = uiState.settings.vintageSwirlyBokehEnabled,
+                                    lensDistortionCorrection = uiState.settings.lensDistortionCorrection,
                                     shutterSoundEnabled = uiState.settings.shutterSoundEnabled,
                                     geotaggingEnabled = uiState.settings.geotaggingEnabled,
                                     onSaved = { info ->

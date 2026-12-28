@@ -34,6 +34,7 @@ import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.segmentation.subject.SubjectSegmentation
 import com.google.mlkit.vision.segmentation.subject.SubjectSegmenterOptions
 import com.falasyam.leiwa.camera.audio.AudioGainRecorder
+import com.falasyam.leiwa.camera.audio.VideoAudioMuxer
 import com.falasyam.leiwa.model.*
 import java.io.File
 import java.text.SimpleDateFormat
@@ -766,6 +767,7 @@ class Camera2Manager(
         videoFps: Int = 30,
         videoBitrate: Int = 38_000_000,
         videoSlowShutter: VideoSlowShutter = VideoSlowShutter.AUTO,
+        slowMotionEnabled: Boolean = false,
         shutterSoundEnabled: Boolean,
         onStarted: () -> Unit,
         onError: (String) -> Unit
@@ -777,8 +779,28 @@ class Camera2Manager(
         try {
             val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
             val outDir = File(context.getExternalFilesDir(Environment.DIRECTORY_MOVIES), "LeicaCam").apply { mkdirs() }
-            val videoFile = File(outDir, "LEITZ_CINE_${timestamp}.mp4")
-            activeVideoFile = videoFile
+            val finalVideoFile = File(outDir, "LEITZ_CINE_${timestamp}.mp4")
+            val useGainMux = kotlin.math.abs(audioGain - 1.0f) > 0.05f
+            activeAudioGain = audioGain
+
+            val videoTargetFile = if (useGainMux) {
+                File(outDir, "TMP_VID_${timestamp}.mp4").also { pendingVideoTempFile = it }
+            } else {
+                pendingVideoTempFile = null
+                finalVideoFile
+            }
+            pendingAudioTempFile = if (useGainMux) File(outDir, "TMP_AUD_${timestamp}.m4a") else null
+            pendingFinalVideoFile = finalVideoFile
+            activeVideoFile = finalVideoFile
+
+            val targetFps = if (slowMotionEnabled) {
+                val maxRange = characteristics
+                    ?.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+                    ?.maxOfOrNull { it.upper } ?: videoFps
+                maxRange.coerceAtLeast(videoFps).coerceAtMost(120)
+            } else {
+                videoFps
+            }
 
             mediaRecorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 MediaRecorder(context)
@@ -786,19 +808,34 @@ class Camera2Manager(
                 @Suppress("DEPRECATION")
                 MediaRecorder()
             }.apply {
-                setAudioSource(if (useExternalMic) MediaRecorder.AudioSource.CAMCORDER else MediaRecorder.AudioSource.MIC)
+                if (!useGainMux) {
+                    setAudioSource(if (useExternalMic) MediaRecorder.AudioSource.CAMCORDER else MediaRecorder.AudioSource.MIC)
+                }
                 setVideoSource(MediaRecorder.VideoSource.SURFACE)
                 setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-                setOutputFile(videoFile.absolutePath)
+                setOutputFile(videoTargetFile.absolutePath)
                 setVideoEncodingBitRate(videoBitrate)
-                setVideoFrameRate(videoFps)
+                setVideoFrameRate(targetFps)
                 setVideoSize(videoWidth, videoHeight)
                 setVideoEncoder(MediaRecorder.VideoEncoder.H264)
-                setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-                setAudioSamplingRate(48000)
-                setAudioEncodingBitRate(192000)
+                if (!useGainMux) {
+                    setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                    setAudioSamplingRate(48000)
+                    setAudioEncodingBitRate(192000)
+                }
                 setOrientationHint(getCaptureOrientationDegrees())
                 prepare()
+            }
+
+            if (useGainMux) {
+                val audioTemp = pendingAudioTempFile!!
+                audioGainRecorder = AudioGainRecorder(
+                    outputFile = audioTemp,
+                    useExternalMic = useExternalMic,
+                    gainFactor = audioGain
+                )
+            } else {
+                audioGainRecorder = null
             }
 
             texture.setDefaultBufferSize(videoWidth, videoHeight)
@@ -809,9 +846,9 @@ class Camera2Manager(
                 ?.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
                 ?.toList()
                 ?: emptyList()
-            val bestFpsRange = supportedFpsRanges.firstOrNull { it.lower == videoFps && it.upper == videoFps }
-                ?: supportedFpsRanges.firstOrNull { it.upper == videoFps }
-                ?: supportedFpsRanges.minByOrNull { kotlin.math.abs(it.upper - videoFps) }
+            val bestFpsRange = supportedFpsRanges.firstOrNull { it.lower == targetFps && it.upper == targetFps }
+                ?: supportedFpsRanges.firstOrNull { it.upper == targetFps }
+                ?: supportedFpsRanges.minByOrNull { kotlin.math.abs(it.upper - targetFps) }
 
             previewRequestBuilder = camera.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
                 addTarget(previewSurface)
@@ -842,6 +879,7 @@ class Camera2Manager(
                     captureSession = session
                     updatePreview()
                     mediaRecorder?.start()
+                    audioGainRecorder?.start()
                     isRecording = true
                     if (shutterSoundEnabled) shutterSound.play(MediaActionSound.START_VIDEO_RECORDING)
                     mainHandler.post { onStarted() }
@@ -873,13 +911,34 @@ class Camera2Manager(
             mediaRecorder?.reset()
             mediaRecorder?.release()
             mediaRecorder = null
+            audioGainRecorder?.stop()
+            audioGainRecorder = null
             isRecording = false
             if (shutterSoundEnabled) shutterSound.play(MediaActionSound.STOP_VIDEO_RECORDING)
 
-            activeVideoFile?.let { file ->
-                val videoToExport = file
+            val tempVid = pendingVideoTempFile
+            val tempAud = pendingAudioTempFile
+            val finalVid = pendingFinalVideoFile ?: activeVideoFile
+            pendingVideoTempFile = null
+            pendingAudioTempFile = null
+            pendingFinalVideoFile = null
+
+            if (finalVid != null) {
                 Thread {
-                    val savedName = exportVideoToMediaStore(videoToExport)
+                    val fileToExport = if (tempVid != null && tempAud != null && tempVid.exists() && tempAud.exists()) {
+                        val muxed = VideoAudioMuxer.muxVideoAndAudio(tempVid, tempAud, finalVid)
+                        if (muxed) {
+                            tempVid.delete()
+                            tempAud.delete()
+                            finalVid
+                        } else {
+                            tempAud.delete()
+                            tempVid
+                        }
+                    } else {
+                        finalVid
+                    }
+                    val savedName = exportVideoToMediaStore(fileToExport)
                     mainHandler.post { onSaved("Video tersimpan: $savedName") }
                 }.start()
             }
@@ -939,6 +998,13 @@ class Camera2Manager(
         watermarkEnabled: Boolean,
         watermarkStyle: WatermarkStyle,
         watermarkSignature: String,
+        watermarkFrameColor: WatermarkFrameColor = WatermarkFrameColor.WHITE,
+        watermarkPosition: WatermarkPosition = WatermarkPosition.BOTTOM,
+        watermarkFontStyle: WatermarkFontStyle = WatermarkFontStyle.CLASSIC_SERIF,
+        toneCurveEnabled: Boolean = true,
+        vintageHalationEnabled: Boolean = false,
+        vintageSwirlyBokehEnabled: Boolean = false,
+        lensDistortionCorrection: Boolean = true,
         shutterSoundEnabled: Boolean,
         geotaggingEnabled: Boolean,
         onSaved: (String) -> Unit
@@ -973,6 +1039,12 @@ class Camera2Manager(
                 watermarkEnabled = watermarkEnabled,
                 watermarkStyle = watermarkStyle,
                 watermarkSignature = watermarkSignature,
+                watermarkFrameColor = watermarkFrameColor,
+                watermarkPosition = watermarkPosition,
+                watermarkFontStyle = watermarkFontStyle,
+                toneCurveEnabled = toneCurveEnabled,
+                vintageHalationEnabled = vintageHalationEnabled,
+                vintageSwirlyBokehEnabled = vintageSwirlyBokehEnabled,
                 location = location,
                 onSaved = onSaved
             )
@@ -1077,6 +1149,17 @@ class Camera2Manager(
             if (location != null) {
                 builder.set(CaptureRequest.JPEG_GPS_LOCATION, location)
             }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val modes = chars?.get(CameraCharacteristics.DISTORTION_CORRECTION_AVAILABLE_MODES) ?: intArrayOf()
+                val desired = if (lensDistortionCorrection) {
+                    CameraMetadata.DISTORTION_CORRECTION_MODE_HIGH_QUALITY
+                } else {
+                    CameraMetadata.DISTORTION_CORRECTION_MODE_OFF
+                }
+                if (modes.contains(desired)) {
+                    builder.set(CaptureRequest.DISTORTION_CORRECTION_MODE, desired)
+                }
+            }
             builder.set(CaptureRequest.JPEG_QUALITY, 96.toByte())
             requests.add(builder.build())
         }
@@ -1118,11 +1201,23 @@ class Camera2Manager(
         watermarkFrameColor: WatermarkFrameColor = WatermarkFrameColor.WHITE,
         watermarkPosition: WatermarkPosition = WatermarkPosition.BOTTOM,
         watermarkFontStyle: WatermarkFontStyle = WatermarkFontStyle.CLASSIC_SERIF,
+        toneCurveEnabled: Boolean = true,
+        vintageHalationEnabled: Boolean = false,
+        vintageSwirlyBokehEnabled: Boolean = false,
         location: Location?,
         onSaved: (String) -> Unit
     ) {
         val original = ColorGrading.decodeWithCorrectOrientation(bytes)
-        val graded = ColorGrading.applyLeitzLookWithOptionalLut(context, ColorGrading.cropToAspectRatio(original, aspectRatio.ratio), look, customLutUri, classicVignette, filmGrainEnabled)
+        val graded = ColorGrading.applyLeitzLookWithOptionalLut(
+            context,
+            ColorGrading.cropToAspectRatio(original, aspectRatio.ratio),
+            look,
+            customLutUri,
+            classicVignette,
+            filmGrainEnabled,
+            applyToneCurve = toneCurveEnabled,
+            applyHalation = vintageHalationEnabled
+        )
 
         val applyWatermark: (Bitmap, Float) -> Bitmap = { bmp, ap ->
             if (watermarkFrameColor != WatermarkFrameColor.WHITE || watermarkPosition != WatermarkPosition.BOTTOM || watermarkFontStyle != WatermarkFontStyle.CLASSIC_SERIF) {

@@ -83,6 +83,32 @@ fun SettingsScreen(
                 }
             }
             InfoRow("Rasio Aspek Default", settings.aspectRatio.label)
+            Text("Look Default Saat Buka Kamera", color = LeicaWhite, fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                com.falasyam.leiwa.model.LeitzLookProfile.entries.take(3).forEach { look ->
+                    FilterChip(
+                        selected = settings.defaultLook == look,
+                        onClick = { onUpdateSettings(settings.copy(defaultLook = look)) },
+                        label = { Text(look.displayName.split(" ").last(), fontSize = 10.sp) }
+                    )
+                }
+            }
+            Text("Lensa Default Saat Buka Kamera", color = LeicaWhite, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                com.falasyam.leiwa.model.LensSimulation.entries.take(3).forEach { lens ->
+                    FilterChip(
+                        selected = settings.defaultLens == lens,
+                        onClick = { onUpdateSettings(settings.copy(defaultLens = lens)) },
+                        label = { Text("${lens.focalMm}mm", fontSize = 10.sp) }
+                    )
+                }
+            }
             ToggleRow("Watermark Frame EXIF Leica", settings.leicaWatermarkEnabled) {
                 onUpdateSettings(settings.copy(leicaWatermarkEnabled = it))
             }
