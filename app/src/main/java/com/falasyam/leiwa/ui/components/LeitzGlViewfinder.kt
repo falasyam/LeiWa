@@ -1,0 +1,57 @@
+package com.falasyam.leiwa.ui.components
+
+import android.graphics.SurfaceTexture
+import android.opengl.GLSurfaceView
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
+import com.falasyam.leiwa.camera.gl.LeitzGlRenderer
+import com.falasyam.leiwa.model.LeitzLookProfile
+
+@Composable
+fun LeitzGlViewfinder(
+    modifier: Modifier = Modifier,
+    activeLook: LeitzLookProfile,
+    enableVignette: Boolean,
+    enableGrain: Boolean,
+    enableToneCurve: Boolean,
+    enableFocusPeaking: Boolean = false,
+    enableZebra: Boolean = false,
+    enableHalation: Boolean = false,
+    enableSwirlyBokeh: Boolean = false,
+    onSurfaceReady: (SurfaceTexture) -> Unit
+) {
+    val context = LocalContext.current
+    val renderer = remember {
+        LeitzGlRenderer(context, onSurfaceReady)
+    }
+
+    renderer.activeLook = activeLook
+    renderer.enableVignette = enableVignette
+    renderer.enableGrain = enableGrain
+    renderer.enableToneCurve = enableToneCurve
+    renderer.enableFocusPeaking = enableFocusPeaking
+    renderer.enableZebra = enableZebra
+    renderer.enableHalation = enableHalation
+    renderer.enableSwirlyBokeh = enableSwirlyBokeh
+
+    DisposableEffect(Unit) {
+        onDispose {
+            renderer.release()
+        }
+    }
+
+    AndroidView(
+        modifier = modifier,
+        factory = { ctx ->
+            GLSurfaceView(ctx).apply {
+                setEGLContextClientVersion(2)
+                setRenderer(renderer)
+                renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
+            }
+        }
+    )
+}

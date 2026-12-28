@@ -1,0 +1,290 @@
+package com.falasyam.leiwa.camera
+
+import android.content.Context
+import android.graphics.*
+import androidx.exifinterface.media.ExifInterface
+import com.falasyam.leiwa.model.LeitzLookProfile
+import com.falasyam.leiwa.model.WatermarkStyle
+import java.io.ByteArrayInputStream
+import kotlin.random.Random
+
+object ColorGrading {
+    fun buildColorMatrix(look: LeitzLookProfile): ColorMatrix {
+        val satMatrix = ColorMatrix().apply { setSaturation(look.saturation) }
+        val c = look.contrast
+        val t = (-0.5f * c + 0.5f) * 255f
+        val contrastMatrix = ColorMatrix(
+            floatArrayOf(
+                c, 0f, 0f, 0f, t,
+                0f, c, 0f, 0f, t,
+                0f, 0f, c, 0f, t,
+                0f, 0f, 0f, 1f, 0f
+            )
+        )
+        satMatrix.postConcat(contrastMatrix)
+        return satMatrix
+    }
+
+    /**
+     * Rotates JPEG bitmap according to EXIF orientation so portrait photos are never saved sideways.
+     */
+    fun decodeWithCorrectOrientation(bytes: ByteArray): Bitmap {
+        val original = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        val orientation = try {
+            val exif = ExifInterface(ByteArrayInputStream(bytes))
+            exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+        } catch (_: Exception) {
+            ExifInterface.ORIENTATION_NORMAL
+        }
+
+        val matrix = Matrix()
+        when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
+            else -> return original
+        }
+
+        val rotated = Bitmap.createBitmap(original, 0, 0, original.width, original.height, matrix, true)
+        if (rotated != original) original.recycle()
+        return rotated
+    }
+
+    fun applyLeitzLookWithOptionalLut(
+        context: Context,
+        source: Bitmap,
+        look: LeitzLookProfile,
+        customLutUri: String?,
+        applyVignette: Boolean = true,
+        applyGrain: Boolean = false
+    ): Bitmap {
+        val base = if (!customLutUri.isNullOrBlank()) {
+            val lut = CubeLutParser.parseFromUri(context, customLutUri)
+            if (lut != null) CubeLutParser.applyLutToBitmap(source, lut) else source
+        } else source
+        return applyLeitzLook(base, look, applyVignette, applyGrain)
+    }
+
+    fun applyLeitzLook(
+        source: Bitmap,
+        look: LeitzLookProfile,
+        applyVignette: Boolean = true,
+        applyGrain: Boolean = false
+    ): Bitmap {
+        val output = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(output)
+        val paint = Paint().apply {
+            colorFilter = ColorMatrixColorFilter(buildColorMatrix(look))
+        }
+        canvas.drawBitmap(source, 0f, 0f, paint)
+
+        if (applyVignette) {
+            val cx = source.width / 2f
+            val cy = source.height / 2f
+            val radius = maxOf(source.width, source.height) * 0.72f
+            val vignette = RadialGradient(
+                cx, cy, radius,
+                intArrayOf(Color.TRANSPARENT, Color.TRANSPARENT, Color.argb(115, 0, 0, 0)),
+                floatArrayOf(0f, 0.58f, 1f),
+                Shader.TileMode.CLAMP
+            )
+            val vPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = vignette }
+            canvas.drawRect(0f, 0f, source.width.toFloat(), source.height.toFloat(), vPaint)
+        }
+
+        if (applyGrain) {
+            val gPaint = Paint().apply { strokeWidth = 1f }
+            val sampleCount = ((source.width * source.height) / 140).coerceIn(2500, 28000)
+            for (i in 0 until sampleCount) {
+                val x = Random.nextFloat() * source.width
+                val y = Random.nextFloat() * source.height
+                val alpha = Random.nextInt(12, 34)
+                val shade = if (Random.nextBoolean()) 255 else 0
+                gPaint.color = Color.argb(alpha, shade, shade, shade)
+                canvas.drawPoint(x, y, gPaint)
+            }
+        }
+
+        return output
+    }
+
+    /**
+     * Draws a crisp Leica-style bottom white EXIF frame watermark:
+     * Left: Leica Red Dot + Lens Name | Right: f/1.4 • 1/250s • ISO 100
+     */
+    fun cropToAspectRatio(source: Bitmap, targetRatio: Float): Bitmap {
+        val srcRatio = source.width.toFloat() / source.height.toFloat()
+        if (kotlin.math.abs(srcRatio - targetRatio) < 0.02f) return source
+        val (cropW, cropH) = if (srcRatio > targetRatio) {
+            (source.height * targetRatio).toInt() to source.height
+        } else {
+            source.width to (source.width / targetRatio).toInt()
+        }
+        val x = ((source.width - cropW) / 2).coerceAtLeast(0)
+        val y = ((source.height - cropH) / 2).coerceAtLeast(0)
+        return Bitmap.createBitmap(source, x, y, cropW.coerceAtLeast(1), cropH.coerceAtLeast(1))
+    }
+
+    fun applyLightLeakAndFilmFrame(
+        source: Bitmap,
+        enableLightLeak: Boolean = true,
+        enableFilmFrame35mm: Boolean = true
+    ): Bitmap {
+        var result = source.copy(Bitmap.Config.ARGB_8888, true)
+        val canvas = Canvas(result)
+
+        // Warm analog Light Leak on the left/right edge
+        if (enableLightLeak) {
+            val leakPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = LinearGradient(
+                    0f, 0f, result.width * 0.28f, result.height * 0.15f,
+                    intArrayOf(Color.argb(135, 255, 92, 20), Color.argb(70, 255, 175, 65), Color.TRANSPARENT),
+                    floatArrayOf(0f, 0.45f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+            }
+            canvas.drawRect(0f, 0f, result.width * 0.35f, result.height.toFloat(), leakPaint)
+        }
+
+        // 35mm Film Frame Border with Sprocket Holes
+        if (enableFilmFrame35mm) {
+            val borderThickness = (minOf(result.width, result.height) * 0.06f).toInt().coerceAtLeast(24)
+            val framed = Bitmap.createBitmap(result.width, result.height + borderThickness * 2, Bitmap.Config.ARGB_8888)
+            val fCanvas = Canvas(framed)
+            fCanvas.drawColor(Color.rgb(18, 18, 18))
+            fCanvas.drawBitmap(result, 0f, borderThickness.toFloat(), null)
+
+            val holePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(235, 232, 225) }
+            val holeW = (borderThickness * 0.65f)
+            val holeH = (borderThickness * 0.52f)
+            val step = (holeW * 2.1f).toInt().coerceAtLeast(20)
+            var x = (borderThickness * 0.5f)
+            while (x + holeW < framed.width) {
+                fCanvas.drawRoundRect(
+                    RectF(x, (borderThickness - holeH) / 2f, x + holeW, (borderThickness + holeH) / 2f),
+                    6f, 6f, holePaint
+                )
+                val bottomTop = framed.height - borderThickness + (borderThickness - holeH) / 2f
+                fCanvas.drawRoundRect(
+                    RectF(x, bottomTop, x + holeW, bottomTop + holeH),
+                    6f, 6f, holePaint
+                )
+                x += step
+            }
+            result = framed
+        }
+        return result
+    }
+
+    fun addCustomLeicaWatermark(
+        source: Bitmap,
+        lensLabel: String,
+        lookLabel: String,
+        signature: String,
+        frameColor: WatermarkFrameColor = WatermarkFrameColor.WHITE,
+        position: WatermarkPosition = WatermarkPosition.BOTTOM,
+        fontStyle: WatermarkFontStyle = WatermarkFontStyle.CLASSIC_SERIF
+    ): Bitmap {
+        val barH = (source.height * 0.11f).toInt().coerceAtLeast(110)
+        val out = Bitmap.createBitmap(source.width, source.height + barH, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        val bg = when (frameColor) {
+            WatermarkFrameColor.WHITE -> Color.WHITE
+            WatermarkFrameColor.BLACK -> Color.rgb(16, 16, 16)
+            WatermarkFrameColor.CREAM_ANALOG -> Color.rgb(245, 239, 224)
+        }
+        val fg = if (frameColor == WatermarkFrameColor.BLACK) Color.WHITE else Color.rgb(24, 24, 24)
+        canvas.drawColor(bg)
+        val imgY = if (position == WatermarkPosition.TOP) barH.toFloat() else 0f
+        canvas.drawBitmap(source, 0f, imgY, null)
+
+        val tf = when (fontStyle) {
+            WatermarkFontStyle.CLASSIC_SERIF -> Typeface.SERIF
+            WatermarkFontStyle.MODERN_SANS -> Typeface.SANS_SERIF
+            WatermarkFontStyle.MONO_TYPEWRITER -> Typeface.MONOSPACE
+        }
+        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = fg
+            textSize = (barH * 0.28f).coerceAtLeast(22f)
+            typeface = Typeface.create(tf, Typeface.BOLD)
+        }
+        val barCenterY = if (position == WatermarkPosition.TOP) barH * 0.6f else source.height + barH * 0.6f
+        canvas.drawText(signature, (source.width * 0.04f), barCenterY, textPaint)
+        val meta = "$lensLabel  •  $lookLabel"
+        val metaW = textPaint.measureText(meta)
+        canvas.drawText(meta, source.width - metaW - (source.width * 0.04f), barCenterY, textPaint)
+        return out
+    }
+
+    fun addLeicaWatermark(
+        source: Bitmap,
+        lensLabel: String,
+        aperture: Float,
+        shutterDenominator: Int,
+        iso: Int,
+        lookName: String,
+        style: WatermarkStyle = WatermarkStyle.WHITE_BAR,
+        signature: String = "Shot on LeiWa"
+    ): Bitmap {
+        if (style == WatermarkStyle.MINIMAL_CORNER) {
+            val result = source.copy(Bitmap.Config.ARGB_8888, true)
+            val canvas = Canvas(result)
+            val pad = source.width * 0.04f
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                textSize = (source.height * 0.022f).coerceAtLeast(24f)
+                setShadowLayer(6f, 0f, 2f, Color.BLACK)
+                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            }
+            val text = "$signature • $lensLabel • f/${"%.1f".format(aperture)} • 1/${shutterDenominator}s • ISO $iso"
+            canvas.drawText(text, pad, source.height - pad, paint)
+            return result
+        }
+        val isDark = style == WatermarkStyle.BLACK_BAR
+        val bgColor = if (isDark) Color.parseColor("#0D0D0D") else Color.WHITE
+        val primaryTextColor = if (isDark) Color.WHITE else Color.parseColor("#111111")
+        val secondaryTextColor = if (isDark) Color.parseColor("#A0A0A5") else Color.parseColor("#666666")
+        val barHeight = (source.height * 0.085f).toInt().coerceIn(90, 260)
+        val result = Bitmap.createBitmap(source.width, source.height + barHeight, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(result)
+        canvas.drawColor(bgColor)
+        canvas.drawBitmap(source, 0f, 0f, null)
+
+        val padX = source.width * 0.045f
+        val centerY = source.height + barHeight / 2f
+
+        // Red dot logo
+        val dotRadius = barHeight * 0.19f
+        val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#E30613") }
+        canvas.drawCircle(padX + dotRadius, centerY, dotRadius, dotPaint)
+
+        // Title text (Lens Name)
+        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = primaryTextColor
+            textSize = barHeight * 0.24f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+        canvas.drawText(lensLabel, padX + dotRadius * 2.8f, centerY - barHeight * 0.04f, titlePaint)
+
+        val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = secondaryTextColor
+            textSize = barHeight * 0.16f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+        }
+        canvas.drawText("$signature • $lookName", padX + dotRadius * 2.8f, centerY + barHeight * 0.22f, subPaint)
+
+        // Right EXIF specs
+        val exifText = "f/${"%.1f".format(aperture)}  •  1/${shutterDenominator}s  •  ISO $iso"
+        val exifPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = primaryTextColor
+            textSize = barHeight * 0.20f
+            textAlign = Paint.Align.RIGHT
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
+        }
+        canvas.drawText(exifText, source.width - padX, centerY + barHeight * 0.07f, exifPaint)
+
+        return result
+    }
+}

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">LeiWa</string>
+    <string name="tile_leiwa_pro">LeiWa PRO</string>
+    <string name="gallery_title">Galeri LeiWa</string>
+    <string name="settings_title">Pengaturan</string>
+    <string name="about_title">Tentang LeiWa</string>
+    <string name="darkroom_title">Quick Darkroom</string>
+    <string name="mode_video">VIDEO</string>
+    <string name="mode_leitz_look">LEITZ LOOK</string>
+    <string name="mode_photo">FOTO</string>
+    <string name="mode_pro">PRO</string>
+    <string name="mode_portrait">POTRET</string>
+    <string name="mode_night">MALAM</string>
+    <string name="close">Tutup</string>
+    <string name="save">Simpan</string>
+    <string name="share">Bagikan</string>
+    <string name="delete">Hapus</string>
+    <string name="back">Kembali</string>
+    <string name="save_recipe">+ Simpan Recipe</string>
+    <string name="grid_overlay_label">Grid Komposisi Viewfinder</string>
+    <string name="interval_timer_label">Interval Time-Lapse</string>
+    <string name="interval_running">Time-Lapse aktif</string>
+</resources>

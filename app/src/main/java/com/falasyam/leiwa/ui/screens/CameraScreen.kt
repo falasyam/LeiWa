@@ -1,0 +1,917 @@
+package com.falasyam.leiwa.ui.screens
+
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.RenderEffect
+import android.os.Build
+import android.view.TextureView
+import com.falasyam.leiwa.camera.ColorGrading
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import com.falasyam.leiwa.model.*
+import androidx.compose.foundation.combinedClickable
+import com.falasyam.leiwa.ui.components.LeitzGlViewfinder
+import com.falasyam.leiwa.ui.components.MechanicalDial
+import com.falasyam.leiwa.ui.theme.*
+
+@Composable
+fun CameraScreen(
+    state: CameraUiState,
+    onTextureViewReady: (TextureView) -> Unit,
+    onModeSelected: (CameraMode) -> Unit,
+    onLookSelected: (LeitzLookProfile) -> Unit,
+    onLensSelected: (LensSimulation) -> Unit,
+    onIsoChanged: (Int) -> Unit,
+    onShutterChanged: (Int) -> Unit,
+    onEvChanged: (Int) -> Unit,
+    onFocusChanged: (Float) -> Unit,
+    onPortraitApertureChanged: (Float) -> Unit,
+    onToggleFlash: () -> Unit,
+    onShutterClick: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenGallery: () -> Unit,
+    onSwitchLensFacing: () -> Unit,
+    onWbChanged: (Int) -> Unit,
+    onToggleBkt: () -> Unit,
+    onCycleTimer: () -> Unit,
+    onTapToFocus: (Float, Float) -> Unit,
+    onPinchZoom: (Float) -> Unit,
+    onApplyRecipe: (CameraRecipe) -> Unit = {},
+    onSaveRecipe: (String) -> Unit = {},
+    onDeleteRecipe: (CameraRecipe) -> Unit = {},
+    onRenameRecipe: (CameraRecipe, String) -> Unit = { _, _ -> },
+    onToggleInterval: () -> Unit = {},
+    onBurstStart: () -> Unit = {},
+    onBurstStop: () -> Unit = {},
+    onGlSurfaceReady: (android.graphics.SurfaceTexture) -> Unit = {},
+    onLongExposureChange: (Float) -> Unit = {},
+    onMeteringChange: (com.falasyam.leiwa.model.MeteringMode) -> Unit = {},
+    onToggleAeAfLock: () -> Unit = {},
+    onLockAeAfAtPoint: (Float, Float) -> Unit = { _, _ -> }
+) {
+    val haptics = LocalHapticFeedback.current
+    var managingRecipe by remember { mutableStateOf<CameraRecipe?>(null) }
+    var renameDraft by remember { mutableStateOf("") }
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(LeicaBlack)
+    ) {
+        // Top Bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(16.dp)
+                        .clip(CircleShape)
+                        .background(LeicaRed)
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = when (state.currentMode) {
+                        CameraMode.PRO -> "PRO"
+                        CameraMode.VIDEO -> if (state.isRecordingVideo) "REC ${formatTime(state.recordingSeconds)}" else "LEITZ CINE"
+                        CameraMode.LEITZ_LOOK -> "LEITZ LOOKS"
+                        CameraMode.POTRET -> "POTRET"
+                        CameraMode.MALAM -> "MALAM (1/4s)"
+                        CameraMode.FOTO -> "LEICA M"
+                    },
+                    color = if (state.isRecordingVideo) LeicaRed else LeicaWhite,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.sp,
+                    letterSpacing = 1.sp
+                )
+                Spacer(Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier
+                        .border(1.dp, LeicaBorder, RoundedCornerShape(4.dp))
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = if (state.currentMode == CameraMode.VIDEO) "1080p • 24 FPS" else state.settings.captureFormat.label,
+                        color = LeicaGray,
+                        fontSize = 10.sp
+                    )
+                }
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = {
+                    if (state.settings.hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onCycleTimer()
+                }, modifier = Modifier.size(36.dp)) {
+                    Icon(
+                        imageVector = Icons.Default.Timer,
+                        contentDescription = "Timer",
+                        tint = if (state.selfTimer != SelfTimerOption.OFF) LeicaAmber else LeicaWhite
+                    )
+                }
+                if (state.selfTimer != SelfTimerOption.OFF) {
+                    Text(state.selfTimer.label, color = LeicaAmber, fontSize = 10.sp)
+                }
+                IconButton(onClick = onToggleFlash, modifier = Modifier.size(36.dp)) {
+                    Icon(
+                        imageVector = if (state.flashEnabled) Icons.Default.FlashOn else Icons.Default.FlashOff,
+                        contentDescription = "Flash",
+                        tint = if (state.flashEnabled) LeicaAmber else LeicaWhite
+                    )
+                }
+                IconButton(onClick = onOpenSettings, modifier = Modifier.size(36.dp)) {
+                    Icon(
+                        imageVector = Icons.Default.Settings,
+                        contentDescription = "Pengaturan",
+                        tint = LeicaWhite
+                    )
+                }
+            }
+        }
+
+        // Viewfinder Area
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .background(Color.Black)
+                .pointerInput(Unit) {
+                    detectTransformGestures { _, _, zoom, _ ->
+                        if (zoom != 1f) {
+                            onPinchZoom(zoom)
+                        }
+                    }
+                }
+                .pointerInput(Unit) {
+                    detectTapGestures { offset ->
+                        if (state.settings.hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        val nx = (offset.x / size.width).coerceIn(0f, 1f)
+                        val ny = (offset.y / size.height).coerceIn(0f, 1f)
+                        onTapToFocus(nx, ny)
+                    }
+                }
+        ) {
+            AndroidView(
+                factory = { ctx ->
+                    TextureView(ctx).also { tv ->
+                        tv.surfaceTextureListener = object : android.view.TextureView.SurfaceTextureListener {
+                            override fun onSurfaceTextureAvailable(
+                                surface: android.graphics.SurfaceTexture,
+                                width: Int,
+                                height: Int
+                            ) {
+                                onTextureViewReady(tv)
+                            }
+                            override fun onSurfaceTextureSizeChanged(
+                                surface: android.graphics.SurfaceTexture,
+                                width: Int,
+                                height: Int
+                            ) {}
+                            override fun onSurfaceTextureDestroyed(surface: android.graphics.SurfaceTexture) = true
+                            override fun onSurfaceTextureUpdated(surface: android.graphics.SurfaceTexture) {}
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxSize(),
+                update = { tv ->
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        val filter = ColorMatrixColorFilter(ColorGrading.buildColorMatrix(state.activeLook))
+                        tv.setRenderEffect(RenderEffect.createColorFilterEffect(filter))
+                    }
+                }
+            )
+
+            // Overlays: Framelines, Dynamic Horizon Level, Focus Peaking, Zebra Pattern
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                // Real-time Viewfinder Vignette Overlay (toggleable in Settings)
+                if (state.settings.viewfinderVignetteEnabled) {
+                    val vRadius = maxOf(size.width, size.height) * 0.72f
+                    drawRect(
+                        brush = androidx.compose.ui.graphics.Brush.radialGradient(
+                            colors = listOf(Color.Transparent, Color.Transparent, Color.Black.copy(alpha = 0.55f)),
+                            center = Offset(size.width / 2f, size.height / 2f),
+                            radius = vRadius
+                        ),
+                        size = size
+                    )
+                }
+
+                // Real-time Viewfinder Film Grain Overlay (toggleable in Settings)
+                if (state.settings.viewfinderGrainEnabled) {
+                    val step = 18.dp.toPx()
+                    var gx = 0f
+                    while (gx < size.width) {
+                        var gy = 0f
+                        while (gy < size.height) {
+                            val hash = ((gx * 37f + gy * 17f).toInt() % 100)
+                            if (hash in 0..18) {
+                                drawCircle(
+                                    color = if (hash % 2 == 0) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.10f),
+                                    radius = 1.2f,
+                                    center = Offset(gx, gy)
+                                )
+                            }
+                            gy += step
+                        }
+                        gx += step
+                    }
+                }
+
+                // Dynamic Grid Overlay (Rule of Thirds / Golden Ratio / Square)
+                when (state.settings.gridOverlay) {
+                    GridOverlayOption.RULE_OF_THIRDS -> {
+                        val gc = Color.White.copy(alpha = 0.28f)
+                        drawLine(gc, Offset(size.width / 3f, 0f), Offset(size.width / 3f, size.height), 1.dp.toPx())
+                        drawLine(gc, Offset(size.width * 2f / 3f, 0f), Offset(size.width * 2f / 3f, size.height), 1.dp.toPx())
+                        drawLine(gc, Offset(0f, size.height / 3f), Offset(size.width, size.height / 3f), 1.dp.toPx())
+                        drawLine(gc, Offset(0f, size.height * 2f / 3f), Offset(size.width, size.height * 2f / 3f), 1.dp.toPx())
+                    }
+                    GridOverlayOption.GOLDEN_RATIO -> {
+                        val gc = LeicaAmber.copy(alpha = 0.35f)
+                        val p1 = 0.382f
+                        val p2 = 0.618f
+                        drawLine(gc, Offset(size.width * p1, 0f), Offset(size.width * p1, size.height), 1.dp.toPx())
+                        drawLine(gc, Offset(size.width * p2, 0f), Offset(size.width * p2, size.height), 1.dp.toPx())
+                        drawLine(gc, Offset(0f, size.height * p1), Offset(size.width, size.height * p1), 1.dp.toPx())
+                        drawLine(gc, Offset(0f, size.height * p2), Offset(size.width, size.height * p2), 1.dp.toPx())
+                    }
+                    GridOverlayOption.SQUARE -> {
+                        val side = minOf(size.width, size.height)
+                        val left = (size.width - side) / 2f
+                        val top = (size.height - side) / 2f
+                        drawRect(Color.White.copy(alpha = 0.55f), Offset(left, top), Size(side, side), style = androidx.compose.ui.graphics.drawscope.Stroke(1.5.dp.toPx()))
+                    }
+                    GridOverlayOption.NONE -> {}
+                }
+
+                // 2-Axis Pitch Indicator dot (center cross)
+                if (state.settings.horizonLevelEnabled) {
+                    val pitchOffsetY = (state.pitchAngleDegrees * 2.2f).coerceIn(-60f, 60f)
+                    val dotColor = if (state.isHorizonLevel) Color(0xFF34C759) else LeicaAmber
+                    drawCircle(dotColor, radius = 4.dp.toPx(), center = Offset(size.width / 2f, size.height / 2f + pitchOffsetY))
+                }
+
+                // Zebra Pattern Overlay (Overexposure clipping)
+                if (state.settings.zebraPatternEnabled) {
+                    val block = 10.dp.toPx()
+                    state.zebraBlocks.forEach { (nx, ny) ->
+                        drawRect(
+                            color = Color.White.copy(alpha = 0.35f),
+                            topLeft = Offset(nx * size.width, ny * size.height),
+                            size = Size(block, block)
+                        )
+                    }
+                }
+
+                // Focus Peaking Overlay (Red edge highlights)
+                if (state.settings.focusPeakingEnabled) {
+                    state.focusPeakingPoints.forEach { (nx, ny) ->
+                        drawCircle(
+                            color = LeicaRed.copy(alpha = 0.85f),
+                            radius = 2.5f,
+                            center = Offset(nx * size.width, ny * size.height)
+                        )
+                    }
+                }
+
+                // Framelines Leica M
+                if (state.settings.framelinesEnabled) {
+                    val m = 28.dp.toPx()
+                    val len = 32.dp.toPx()
+                    val color = Color.White.copy(alpha = 0.7f)
+                    drawLine(color, Offset(m, m), Offset(m + len, m), strokeWidth = 2f)
+                    drawLine(color, Offset(m, m), Offset(m, m + len), strokeWidth = 2f)
+                    drawLine(color, Offset(size.width - m, m), Offset(size.width - m - len, m), strokeWidth = 2f)
+                    drawLine(color, Offset(size.width - m, m), Offset(size.width - m, m + len), strokeWidth = 2f)
+                    drawLine(color, Offset(m, size.height - m), Offset(m + len, size.height - m), strokeWidth = 2f)
+                    drawLine(color, Offset(m, size.height - m), Offset(m, size.height - m - len), strokeWidth = 2f)
+                    drawLine(color, Offset(size.width - m, size.height - m), Offset(size.width - m - len, size.height - m), strokeWidth = 2f)
+                    drawLine(color, Offset(size.width - m, size.height - m), Offset(size.width - m, size.height - m - len), strokeWidth = 2f)
+                }
+
+                // Dynamic Horizon Level (Waterpass driven by accelerometer)
+                if (state.settings.horizonLevelEnabled) {
+                    val cy = size.height / 2f
+                    val cx = size.width / 2f
+                    val levelColor = if (state.isHorizonLevel) LeicaGreen else Color.White.copy(alpha = 0.7f)
+                    rotate(degrees = -state.horizonAngleDegrees, pivot = Offset(cx, cy)) {
+                        drawLine(levelColor, Offset(cx - 80.dp.toPx(), cy), Offset(cx - 18.dp.toPx(), cy), strokeWidth = 2.5f)
+                        drawLine(levelColor, Offset(cx + 18.dp.toPx(), cy), Offset(cx + 80.dp.toPx(), cy), strokeWidth = 2.5f)
+                    }
+                    drawCircle(levelColor, radius = 3.dp.toPx(), center = Offset(cx, cy))
+                }
+            }
+
+            // Tap-to-Focus Leica Square Indicator
+            state.focusPoint?.let { (nx, ny) ->
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val fx = nx * size.width
+                    val fy = ny * size.height
+                    val half = 26.dp.toPx()
+                    val color = if (state.aeLocked) LeicaAmber else LeicaRed
+                    drawRect(
+                        color = color,
+                        topLeft = Offset(fx - half, fy - half),
+                        size = Size(half * 2, half * 2),
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx())
+                    )
+                    drawCircle(color = color, radius = 3.dp.toPx(), center = Offset(fx, fy))
+                }
+            }
+
+            // Self-Timer Countdown Overlay
+            if (state.timerCountdown > 0) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "${state.timerCountdown}",
+                        color = LeicaWhite.copy(alpha = 0.9f),
+                        fontSize = 86.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            // Screen Flash / Front Ring Light Overlay
+            if (state.isFrontFlashActive) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0xFFFFF4E0).copy(alpha = 0.92f))
+                )
+            }
+
+            // Burst Shot Badge
+            if (state.isBursting) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 12.dp)
+                        .background(LeicaRed, RoundedCornerShape(16.dp))
+                        .padding(horizontal = 12.dp, vertical = 4.dp)
+                ) {
+                    Text("BURST • ${state.burstShotCount}", color = LeicaWhite, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+
+            // Time-Lapse Start/Stop Control Pill (when Interval Timer != Off)
+            if (state.settings.intervalTimer.seconds > 0) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(12.dp)
+                        .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(20.dp))
+                        .clickable { onToggleInterval() }
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .background(if (state.intervalRunning) LeicaRed else LeicaAmber, CircleShape)
+                    )
+                    Text(
+                        text = if (state.intervalRunning) "STOP TL (${state.intervalShotCount})" else "START TL (${state.settings.intervalTimer.label})",
+                        color = LeicaWhite,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+
+
+            // Mode Leica M-D (Pure Analog Shooting — Screen Off Preview)
+            if (state.settings.leicaMdModeEnabled) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0xFF0A0A0A)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("LEICA M-D MODE", color = LeicaRed, fontSize = 14.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+                        Spacer(Modifier.height(10.dp))
+                        Text("ISO ${state.iso} • 1/${state.shutterSpeedDenominator}s", color = LeicaWhite, fontSize = 18.sp, fontWeight = FontWeight.Light)
+                        Spacer(Modifier.height(6.dp))
+                        Text("Layar preview dimatikan • Fokus pada momen", color = LeicaGray, fontSize = 11.sp)
+                        Text("Lihat hasil di Galeri", color = LeicaAmber, fontSize = 11.sp)
+                    }
+                }
+            }
+
+            // Split-Image / Coincident Rangefinder Patch (center of viewfinder)
+            if (state.settings.rangefinderPatchEnabled && !state.settings.leicaMdModeEnabled) {
+                val offsetPx = ((state.focusDistance - 0.5f) * 18f)
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(width = 74.dp, height = 46.dp)
+                        .background(Color(0x28FFF3C4), RoundedCornerShape(4.dp))
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val midY = size.height / 2f
+                        drawRect(LeicaAmber.copy(alpha = 0.7f), style = androidx.compose.ui.graphics.drawscope.Stroke(1.2.dp.toPx()))
+                        drawLine(Color.White.copy(alpha = 0.55f), Offset(size.width / 2f + offsetPx, 2f), Offset(size.width / 2f + offsetPx, midY), 1.5.dp.toPx())
+                        drawLine(LeicaAmber.copy(alpha = 0.9f), Offset(size.width / 2f - offsetPx, midY), Offset(size.width / 2f - offsetPx, size.height - 2f), 1.5.dp.toPx())
+                    }
+                }
+            }
+
+            // Depth-of-Field (DoF) Scale & Hyperfocal Bar (bottom of viewfinder in PRO/MF)
+            if (state.settings.dofScaleEnabled && state.currentMode == CameraMode.PRO && !state.settings.leicaMdModeEnabled) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 18.dp)
+                        .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    // Dynamic DoF Scale Indicator Bar (moves with focusDistance & portraitAperture)
+                    Box(modifier = Modifier.width(200.dp).height(14.dp)) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val y = size.height / 2f
+                            drawLine(LeicaGray.copy(alpha = 0.55f), Offset(0f, y), Offset(size.width, y), 1.5.dp.toPx())
+                            val needleX = (state.focusDistance.coerceIn(0f, 1f)) * size.width
+                            val spread = ((state.portraitAperture / 16f) * 38f).coerceIn(10f, 44f)
+                            drawLine(LeicaAmber.copy(alpha = 0.65f), Offset((needleX - spread).coerceAtLeast(0f), y), Offset((needleX + spread).coerceAtMost(size.width), y), 4.dp.toPx())
+                            drawLine(LeicaRed, Offset(needleX, 0f), Offset(needleX, size.height), 2.dp.toPx())
+                        }
+                    }
+                    Text("∞    5m    3m    2m    1.2m    0.7m", color = LeicaAmber, fontSize = 8.sp, letterSpacing = 0.8.sp)
+                    Text("MF: ${"%.2f".format(state.focusDistance)} • LE: ${if (state.longExposureSeconds < 0f) "BULB" else if (state.longExposureSeconds > 0f) "${state.longExposureSeconds.toInt()}s" else "1/${state.shutterSpeedDenominator}s"}", color = LeicaWhite, fontSize = 9.sp)
+                }
+            }
+
+            // AE/AF Lock Indicator Badge (Amber)
+            if (state.isAeAfLocked) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(12.dp)
+                        .background(LeicaAmber, RoundedCornerShape(16.dp))
+                        .clickable { onToggleAeAfLock() }
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("AE/AF LOCK", color = Color.Black, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(12.dp)
+                        .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
+                        .clickable { onToggleAeAfLock() }
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("AE/AF", color = LeicaWhite, fontSize = 10.sp)
+                }
+            }
+
+            // Live Histogram Widget (Bottom-Left)
+            if (state.settings.liveHistogramEnabled) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(start = 14.dp, bottom = 46.dp)
+                        .size(width = 110.dp, height = 44.dp)
+                        .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(4.dp))
+                        .border(0.5.dp, LeicaBorder, RoundedCornerShape(4.dp))
+                        .padding(4.dp)
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val barWidth = size.width / state.histogramBins.size.coerceAtLeast(1)
+                        if (state.settings.rgbHistogramEnabled) {
+                            state.histogramRedBins.forEachIndexed { idx, value ->
+                                val barH = value.coerceIn(0f, 1f) * size.height
+                                drawRect(Color.Red.copy(alpha = 0.45f), Offset(idx * barWidth, size.height - barH), Size(barWidth, barH))
+                            }
+                            state.histogramGreenBins.forEachIndexed { idx, value ->
+                                val barH = value.coerceIn(0f, 1f) * size.height
+                                drawRect(Color.Green.copy(alpha = 0.45f), Offset(idx * barWidth, size.height - barH), Size(barWidth, barH))
+                            }
+                            state.histogramBlueBins.forEachIndexed { idx, value ->
+                                val barH = value.coerceIn(0f, 1f) * size.height
+                                drawRect(Color.Blue.copy(alpha = 0.45f), Offset(idx * barWidth, size.height - barH), Size(barWidth, barH))
+                            }
+                        } else {
+                            state.histogramBins.forEachIndexed { idx, value ->
+                                val barH = value.coerceIn(0f, 1f) * size.height
+                                drawRect(LeicaWhite.copy(alpha = 0.8f), Offset(idx * barWidth, size.height - barH), Size(barWidth * 0.85f, barH))
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Live Audio Meter in Video Mode
+            if (state.currentMode == CameraMode.VIDEO && state.isRecordingVideo) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 12.dp)
+                        .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(6.dp))
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("L/R", color = LeicaGray, fontSize = 10.sp)
+                    Spacer(Modifier.width(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .width(90.dp)
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(LeicaSurfaceVariant)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth(state.audioLevel.coerceIn(0.05f, 1f))
+                                .background(if (state.audioLevel > 0.8f) LeicaRed else LeicaGreen)
+                        )
+                    }
+                }
+            }
+
+            // Lens Simulation Badge
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 14.dp)
+                    .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(4.dp))
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = state.activeLens.label,
+                    color = LeicaWhite,
+                    fontSize = 11.sp
+                )
+            }
+
+            // Toast Info
+            state.lastCapturedInfo?.let { msg ->
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 48.dp)
+                        .background(LeicaSurface.copy(alpha = 0.9f), RoundedCornerShape(6.dp))
+                        .border(1.dp, LeicaRed, RoundedCornerShape(6.dp))
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Text(msg, color = LeicaWhite, fontSize = 11.sp)
+                }
+            }
+        }
+
+        // Dynamic Controls Panel
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(LeicaBlack)
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                LensSimulation.entries.forEach { lens ->
+                    val selected = lens == state.activeLens
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(if (selected) LeicaSurfaceVariant else Color.Transparent)
+                            .border(1.dp, if (selected) LeicaWhite else LeicaBorder, RoundedCornerShape(6.dp))
+                            .clickable { onLensSelected(lens) }
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = "${lens.focalMm}mm",
+                            color = if (selected) LeicaWhite else LeicaGray,
+                            fontSize = 12.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+
+            when (state.currentMode) {
+                CameraMode.PRO -> ProControlsPanel(state, onIsoChanged, onShutterChanged, onEvChanged, onFocusChanged, onWbChanged, onToggleBkt)
+                CameraMode.POTRET -> PortraitControlsPanel(state, onPortraitApertureChanged)
+                CameraMode.LEITZ_LOOK -> QuickLookStrip(state, onLookSelected)
+                CameraMode.FOTO -> QuickLookStrip(state, onLookSelected)
+                CameraMode.VIDEO -> VideoControlsStrip(state)
+                CameraMode.MALAM -> Text(
+                    "Mode Malam: Shutter 1/4s + High-Quality NR (Gunakan tripod / tahan stabil)",
+                    color = LeicaAmber,
+                    fontSize = 11.sp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(LeicaSurface, RoundedCornerShape(8.dp))
+                        .padding(10.dp)
+                )
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            // Mode Carousel
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(18.dp, Alignment.CenterHorizontally)
+            ) {
+                CameraMode.entries.forEach { mode ->
+                    val active = mode == state.currentMode
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.clickable { onModeSelected(mode) }
+                    ) {
+                        Text(
+                            text = mode.label,
+                            color = if (active) LeicaWhite else LeicaGray,
+                            fontSize = 12.sp,
+                            fontWeight = if (active) FontWeight.Bold else FontWeight.Normal
+                        )
+                        if (active) {
+                            Spacer(Modifier.height(3.dp))
+                            Box(
+                                modifier = Modifier
+                                    .size(5.dp)
+                                    .clip(CircleShape)
+                                    .background(LeicaRed)
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
+
+            // Bottom Shutter Bar
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(LeicaSurfaceVariant)
+                        .border(1.dp, LeicaBorder, RoundedCornerShape(8.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Default.PhotoLibrary, contentDescription = "Galeri", tint = LeicaWhite, modifier = Modifier.clickable { onOpenGallery() })
+                }
+
+                // Shutter / Record Toggle Button
+                Box(
+                    modifier = Modifier
+                        .size(72.dp)
+                        .clip(CircleShape)
+                        .border(3.dp, LeicaWhite, CircleShape)
+                        .padding(if (state.isRecordingVideo) 18.dp else 5.dp)
+                        .clip(if (state.isRecordingVideo) RoundedCornerShape(6.dp) else CircleShape)
+                        .background(LeicaRed)
+                        .pointerInput(Unit) {
+                    detectTapGestures(
+                        onTap = { onShutterClick() },
+                        onLongPress = { onBurstStart() },
+                        onPress = {
+                            tryAwaitRelease()
+                            if (state.isBursting) onBurstStop()
+                        }
+                    )
+                }
+                )
+
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(LeicaSurfaceVariant)
+                        .border(1.dp, LeicaBorder, RoundedCornerShape(8.dp))
+                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.clickable { onSwitchLensFacing() }
+                    ) {
+                        Icon(Icons.Default.Cameraswitch, contentDescription = "Ganti Lensa", tint = LeicaWhite, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(state.lensFacing.label, color = LeicaWhite, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun formatTime(seconds: Int): String {
+    val m = seconds / 60
+    val s = seconds % 60
+    return "%02d:%02d".format(m, s)
+}
+
+@Composable
+private fun ProControlsPanel(
+    state: CameraUiState,
+    onIsoChanged: (Int) -> Unit,
+    onShutterChanged: (Int) -> Unit,
+    onEvChanged: (Int) -> Unit,
+    onFocusChanged: (Float) -> Unit,
+    onWbChanged: (Int) -> Unit,
+    onToggleBkt: () -> Unit,
+    onCycleTimer: () -> Unit,
+    onTapToFocus: (Float, Float) -> Unit,
+    onPinchZoom: (Float) -> Unit,
+    onApplyRecipe: (CameraRecipe) -> Unit = {},
+    onSaveRecipe: (String) -> Unit = {},
+    onDeleteRecipe: (CameraRecipe) -> Unit = {},
+    onRenameRecipe: (CameraRecipe, String) -> Unit = { _, _ -> },
+    onToggleInterval: () -> Unit = {},
+    onBurstStart: () -> Unit = {},
+    onBurstStop: () -> Unit = {},
+    onGlSurfaceReady: (android.graphics.SurfaceTexture) -> Unit = {},
+    onLongExposureChange: (Float) -> Unit = {},
+    onMeteringChange: (com.falasyam.leiwa.model.MeteringMode) -> Unit = {},
+    onToggleAeAfLock: () -> Unit = {},
+    onLockAeAfAtPoint: (Float, Float) -> Unit = { _, _ -> }
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(LeicaSurface, RoundedCornerShape(8.dp))
+            .padding(10.dp)
+    ) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("ISO: ${state.iso}", color = LeicaAmber, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Text("SS: 1/${state.shutterSpeedDenominator}s", color = LeicaWhite, fontSize = 12.sp)
+            Text("EV: ${state.exposureCompensation}", color = LeicaWhite, fontSize = 12.sp)
+            Text("WB: ${state.whiteBalanceKelvin}K", color = LeicaWhite, fontSize = 11.sp)
+            Text(
+                text = if (state.bracketingEnabled) "BKT ON" else "BKT OFF",
+                color = if (state.bracketingEnabled) LeicaRed else LeicaGray,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.clickable { onToggleBkt() }
+            )
+        }
+        Slider(
+            value = state.iso.toFloat(),
+            onValueChange = { onIsoChanged(it.toInt()) },
+            valueRange = 50f..3200f,
+            colors = SliderDefaults.colors(thumbColor = LeicaRed, activeTrackColor = LeicaAmber)
+        )
+        Slider(
+            value = state.shutterSpeedDenominator.toFloat(),
+            onValueChange = { onShutterChanged(it.toInt()) },
+            valueRange = 15f..4000f,
+            colors = SliderDefaults.colors(thumbColor = LeicaRed, activeTrackColor = LeicaWhite)
+        )
+        Slider(
+            value = state.whiteBalanceKelvin.toFloat(),
+            onValueChange = { onWbChanged(it.toInt()) },
+            valueRange = 2800f..8000f,
+            colors = SliderDefaults.colors(thumbColor = LeicaAmber, activeTrackColor = LeicaAmber)
+        )
+    }
+}
+
+@Composable
+private fun PortraitControlsPanel(state: CameraUiState, onApertureChange: (Float) -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(LeicaSurface, RoundedCornerShape(8.dp))
+            .padding(10.dp)
+    ) {
+        Text(
+            text = "Aperture Bokeh (Software): f/${"%.1f".format(state.portraitAperture)}",
+            color = LeicaWhite,
+            fontSize = 12.sp
+        )
+        Slider(
+            value = state.portraitAperture,
+            onValueChange = onApertureChange,
+            valueRange = 0.95f..8.0f,
+            colors = SliderDefaults.colors(thumbColor = LeicaRed, activeTrackColor = LeicaRed)
+        )
+    }
+}
+
+@Composable
+private fun QuickLookStrip(state: CameraUiState, onLookSelected: (LeitzLookProfile) -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        LeitzLookProfile.entries.forEach { look ->
+            val selected = look == state.activeLook
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(if (selected) LeicaRed else LeicaSurfaceVariant)
+                    .clickable { onLookSelected(look) }
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+            ) {
+                Text(look.displayName, color = LeicaWhite, fontSize = 11.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun VideoControlsStrip(state: CameraUiState) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(LeicaSurface, RoundedCornerShape(8.dp))
+            .padding(10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text("Shutter 180°", color = LeicaGray, fontSize = 12.sp)
+        Text(
+            if (state.isRecordingVideo) "MEREKAM • ${formatTime(state.recordingSeconds)}" else "1080p • 24 FPS",
+            color = if (state.isRecordingVideo) LeicaRed else LeicaWhite,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Text("Stereo 48kHz", color = LeicaAmber, fontSize = 12.sp)
+    }
+    managingRecipe?.let { recipe ->
+        AlertDialog(
+            onDismissRequest = { managingRecipe = null },
+            containerColor = LeicaSurface,
+            title = { Text("Kelola Recipe", color = LeicaWhite) },
+            text = {
+                OutlinedTextField(
+                    value = renameDraft,
+                    onValueChange = { renameDraft = it },
+                    label = { Text("Nama Recipe", fontSize = 12.sp) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val clean = renameDraft.trim()
+                    if (clean.isNotEmpty()) onRenameRecipe(recipe, clean)
+                    managingRecipe = null
+                }) {
+                    Text("Simpan", color = LeicaAmber)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    onDeleteRecipe(recipe)
+                    managingRecipe = null
+                }) {
+                    Text("Hapus", color = LeicaRed)
+                }
+            }
+        )
+    }
+
+}

@@ -1,0 +1,8 @@
+<resources>
+    <color name="leica_red">#E30613</color>
+    <color name="leica_black">#0B0B0B</color>
+    <color name="leica_surface">#161616</color>
+    <color name="leica_surface_variant">#222222</color>
+    <color name="leica_white">#F5F5F5</color>
+    <color name="leica_gray">#8E8E93</color>
+</resources>

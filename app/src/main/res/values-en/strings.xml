@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">LeiWa</string>
+    <string name="tile_leiwa_pro">LeiWa PRO</string>
+    <string name="gallery_title">LeiWa Gallery</string>
+    <string name="settings_title">Settings</string>
+    <string name="about_title">About LeiWa</string>
+    <string name="darkroom_title">Quick Darkroom</string>
+    <string name="mode_video">VIDEO</string>
+    <string name="mode_leitz_look">LEITZ LOOK</string>
+    <string name="mode_photo">PHOTO</string>
+    <string name="mode_pro">PRO</string>
+    <string name="mode_portrait">PORTRAIT</string>
+    <string name="mode_night">NIGHT</string>
+    <string name="close">Close</string>
+    <string name="save">Save</string>
+    <string name="share">Share</string>
+    <string name="delete">Delete</string>
+    <string name="back">Back</string>
+    <string name="save_recipe">+ Save Recipe</string>
+    <string name="grid_overlay_label">Viewfinder Composition Grid</string>
+    <string name="interval_timer_label">Interval Time-Lapse</string>
+    <string name="interval_running">Time-Lapse active</string>
+</resources>
