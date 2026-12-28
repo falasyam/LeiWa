@@ -74,7 +74,7 @@ class MainActivity : ComponentActivity() {
                 var currentScreen by remember { mutableStateOf("camera") }
                 var editingUri by remember { mutableStateOf<Uri?>(null) }
 
-                LaunchedEffect(Unit) {
+                remember {
                     cameraManager = Camera2Manager(this@MainActivity) { msg ->
                         runOnUiThread {
                             uiState = uiState.copy(lastCapturedInfo = msg)
@@ -83,6 +83,10 @@ class MainActivity : ComponentActivity() {
                     horizonSensor = HorizonLevelSensor(this@MainActivity) { angle, _, isLevel ->
                         uiState = uiState.copy(horizonAngleDegrees = angle, isHorizonLevel = isLevel)
                     }
+                    true
+                }
+
+                LaunchedEffect(Unit) {
                     horizonSensor.start()
                 }
 
@@ -290,7 +294,7 @@ class MainActivity : ComponentActivity() {
                         state = uiState,
                         onTextureViewReady = { tv ->
                             activeTextureView = tv
-                            if (hasCameraPermission) {
+                            if (hasCameraPermission && ::cameraManager.isInitialized) {
                                 cameraManager.openCamera(tv)
                             }
                         },
