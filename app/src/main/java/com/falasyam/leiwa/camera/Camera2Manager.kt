@@ -26,6 +26,7 @@ import android.os.Looper
 import android.provider.MediaStore
 import android.util.Log
 import android.util.Size
+import android.view.OrientationEventListener
 import android.view.Surface
 import android.view.TextureView
 import androidx.exifinterface.media.ExifInterface
@@ -87,6 +88,22 @@ class Camera2Manager(
     private var useLogicalZoomForUltrawide: Boolean = false
     private var ultrawideZoomRatio: Float = 0.6f
     private var manualWbActive: Boolean = false
+    @Volatile private var deviceOrientationDegrees: Int = 0
+    private val orientationListener = object : OrientationEventListener(context) {
+        override fun onOrientationChanged(orientation: Int) {
+            if (orientation == ORIENTATION_UNKNOWN) return
+            deviceOrientationDegrees = ((orientation + 45) / 90 * 90) % 360
+        }
+    }
+
+    private fun getCaptureOrientationDegrees(): Int {
+        val sensorOrientation = characteristics?.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
+        return if (currentLensFacing == CameraLensFacing.FRONT) {
+            (sensorOrientation - deviceOrientationDegrees + 360) % 360
+        } else {
+            (sensorOrientation + deviceOrientationDegrees) % 360
+        }
+    }
 
     init {
         shutterSound.load(MediaActionSound.SHUTTER_CLICK)
@@ -116,6 +133,9 @@ class Camera2Manager(
         currentTextureView = textureView
         currentLensFacing = facing
         startBackgroundThread()
+        if (orientationListener.canDetectOrientation()) {
+            orientationListener.enable()
+        }
 
         // Close any previous camera session before switching lens
         captureSession?.close()
@@ -744,7 +764,7 @@ class Camera2Manager(
                 setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
                 setAudioSamplingRate(48000)
                 setAudioEncodingBitRate(192000)
-                setOrientationHint(if (currentLensFacing == CameraLensFacing.FRONT) 270 else 90)
+                setOrientationHint(getCaptureOrientationDegrees())
                 prepare()
             }
 
@@ -1007,8 +1027,7 @@ class Camera2Manager(
                 }
             }
 
-            val sensorOrientation = chars?.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
-            builder.set(CaptureRequest.JPEG_ORIENTATION, sensorOrientation)
+            builder.set(CaptureRequest.JPEG_ORIENTATION, getCaptureOrientationDegrees())
 
             if (location != null) {
                 builder.set(CaptureRequest.JPEG_GPS_LOCATION, location)
@@ -1254,6 +1273,7 @@ class Camera2Manager(
     }
 
     fun closeCamera() {
+        orientationListener.disable()
         if (isRecording) {
             try { mediaRecorder?.stop() } catch (_: Exception) {}
             mediaRecorder?.release()
