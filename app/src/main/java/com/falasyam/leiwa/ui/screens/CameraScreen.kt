@@ -151,7 +151,7 @@ fun CameraScreen(
                     DropdownMenu(
                         expanded = showAspectMenu,
                         onDismissRequest = { showAspectMenu = false },
-                        containerColor = LeicaSurface
+                        modifier = Modifier.background(LeicaSurface)
                     ) {
                         AspectRatioOption.entries.forEach { ratio ->
                             DropdownMenuItem(
