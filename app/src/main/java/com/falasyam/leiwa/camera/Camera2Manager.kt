@@ -86,6 +86,7 @@ class Camera2Manager(
     private var previewSize: Size = Size(1920, 1080)
     private var useLogicalZoomForUltrawide: Boolean = false
     private var ultrawideZoomRatio: Float = 0.6f
+    private var manualWbActive: Boolean = false
 
     init {
         shutterSound.load(MediaActionSound.SHUTTER_CLICK)
@@ -163,8 +164,21 @@ class Camera2Manager(
         }
     }
 
+    private data class BackCameraInfo(
+        val id: String,
+        val minFocal: Float,
+        val hFovDeg: Float,
+        val zoomLower: Float
+    )
+
+    private fun computeHorizontalFovDeg(chars: CameraCharacteristics, focal: Float): Float {
+        val phys = chars.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE) ?: return 70f
+        if (focal <= 0f || phys.width <= 0f) return 70f
+        return Math.toDegrees(2.0 * kotlin.math.atan((phys.width / (2.0 * focal)).toDouble())).toFloat()
+    }
+
     private fun findCameraIdForFacing(facing: CameraLensFacing): String? {
-        val backCameras = mutableListOf<Pair<String, Float>>()
+        val backCameras = mutableListOf<BackCameraInfo>()
         var frontCameraId: String? = null
         useLogicalZoomForUltrawide = false
 
@@ -179,51 +193,69 @@ class Camera2Manager(
             if (caps.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_MONOCHROME)) continue
 
             val lensFacing = chars.get(CameraCharacteristics.LENS_FACING)
-            val focalLengths = chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
-            val minFocal = focalLengths?.minOrNull() ?: 4.0f
+            val minFocal = chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.minOrNull() ?: 4.0f
+            val hFov = computeHorizontalFovDeg(chars, minFocal)
+            val zLower = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                chars.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)?.lower ?: 1.0f
+            } else 1.0f
 
             if (lensFacing == CameraCharacteristics.LENS_FACING_FRONT && frontCameraId == null) {
                 frontCameraId = id
             } else if (lensFacing == CameraCharacteristics.LENS_FACING_BACK) {
-                backCameras.add(Pair(id, minFocal))
+                backCameras.add(BackCameraInfo(id, minFocal, hFov, zLower))
             }
         }
 
-        // Fallback if cameraIdList had no explicit backward-compatible entries
         if (backCameras.isEmpty()) {
             for (id in cameraManager.cameraIdList) {
-                val chars = cameraManager.getCameraCharacteristics(id)
+                val chars = try { cameraManager.getCameraCharacteristics(id) } catch (_: Exception) { continue }
                 val lensFacing = chars.get(CameraCharacteristics.LENS_FACING)
                 val minFocal = chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.minOrNull() ?: 4.0f
-                if (lensFacing == CameraCharacteristics.LENS_FACING_BACK) backCameras.add(Pair(id, minFocal))
+                val hFov = computeHorizontalFovDeg(chars, minFocal)
+                val zLower = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    chars.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)?.lower ?: 1.0f
+                } else 1.0f
+                if (lensFacing == CameraCharacteristics.LENS_FACING_BACK) backCameras.add(BackCameraInfo(id, minFocal, hFov, zLower))
                 else if (lensFacing == CameraCharacteristics.LENS_FACING_FRONT && frontCameraId == null) frontCameraId = id
             }
         }
 
-        val mainCam = backCameras.maxByOrNull { it.second }
-        val uwCam = backCameras.minByOrNull { it.second }
+        // Standard main lens: prefer non-UW camera (FOV < 92 deg) with widest standard angle (~65-85 deg)
+        val mainCam = backCameras
+            .filter { it.hFovDeg < 92f }
+            .maxByOrNull { it.hFovDeg }
+            ?: backCameras.maxByOrNull { it.minFocal }
 
-        return when (facing) {
-            CameraLensFacing.FRONT -> frontCameraId ?: mainCam?.first
+        // Distinct physical UW lens: widest FOV >= 92 deg OR clearly shorter focal length (< 0.78x main)
+        val uwCam = backCameras
+            .filter { it.id != mainCam?.id }
+            .filter { it.hFovDeg >= 92f || (mainCam != null && it.minFocal < mainCam.minFocal * 0.78f) }
+            .maxByOrNull { it.hFovDeg }
+
+        val chosen = when (facing) {
+            CameraLensFacing.FRONT -> frontCameraId ?: mainCam?.id
             CameraLensFacing.BACK_ULTRAWIDE -> {
-                val hasDistinctUw = mainCam != null && uwCam != null && uwCam.first != mainCam.first && uwCam.second < mainCam.second * 0.85f
-                if (hasDistinctUw) {
-                    uwCam!!.first
+                if (uwCam != null) {
+                    onStatusMessage("Lensa UW: ID ${uwCam.id} (${"%.1f".format(uwCam.minFocal)}mm, ${uwCam.hFovDeg.toInt()}°)")
+                    uwCam.id
+                } else if (mainCam != null && mainCam.zoomLower < 0.9f) {
+                    useLogicalZoomForUltrawide = true
+                    ultrawideZoomRatio = mainCam.zoomLower
+                    onStatusMessage("Lensa UW (Logical): ${"%.2f".format(mainCam.zoomLower)}x")
+                    mainCam.id
                 } else {
-                    // Check if logical back camera supports zoom ratio < 1.0x (Android 11+)
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && mainCam != null) {
-                        val mainChars = cameraManager.getCameraCharacteristics(mainCam.first)
-                        val zoomRange = mainChars.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)
-                        if (zoomRange != null && zoomRange.lower < 0.9f) {
-                            useLogicalZoomForUltrawide = true
-                            ultrawideZoomRatio = zoomRange.lower
-                        }
-                    }
-                    mainCam?.first ?: uwCam?.first
+                    onStatusMessage("Lensa UW tidak terdeteksi, memakai Main")
+                    mainCam?.id
                 }
             }
-            CameraLensFacing.BACK_MAIN -> mainCam?.first
+            CameraLensFacing.BACK_MAIN -> {
+                if (mainCam != null) {
+                    onStatusMessage("Lensa Main: ID ${mainCam.id} (${"%.1f".format(mainCam.minFocal)}mm, ${mainCam.hFovDeg.toInt()}°)")
+                }
+                mainCam?.id
+            }
         }
+        return chosen
     }
 
     private fun chooseOptimalPreviewSize(textureView: TextureView): Size {
@@ -248,15 +280,16 @@ class Camera2Manager(
         val rotatedW = if (swapped) bufH else bufW
         val rotatedH = if (swapped) bufW else bufH
 
-        val scale = maxOf(viewWidth.toFloat() / rotatedW, viewHeight.toFloat() / rotatedH)
-        val scaledW = rotatedW * scale
-        val scaledH = rotatedH * scale
-        val dx = (viewWidth - scaledW) / 2f
-        val dy = (viewHeight - scaledH) / 2f
+        val viewRatio = viewWidth.toFloat() / viewHeight.toFloat()
+        val bufferRatio = rotatedW / rotatedH
+        val (scaleX, scaleY) = if (bufferRatio > viewRatio) {
+            (bufferRatio / viewRatio) to 1f
+        } else {
+            1f to (viewRatio / bufferRatio)
+        }
 
         val matrix = Matrix()
-        matrix.setScale(scaledW / viewWidth.toFloat(), scaledH / viewHeight.toFloat())
-        matrix.postTranslate(dx, dy)
+        matrix.setScale(scaleX, scaleY, viewWidth / 2f, viewHeight / 2f)
         mainHandler.post { textureView.setTransform(matrix) }
     }
 
@@ -294,8 +327,16 @@ class Camera2Manager(
         previewRequestBuilder = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
             addTarget(previewSurface)
             set(CaptureRequest.CONTROL_MODE, CameraMetadata.CONTROL_MODE_AUTO)
-            if (currentLensFacing == CameraLensFacing.BACK_ULTRAWIDE && useLogicalZoomForUltrawide && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                set(CaptureRequest.CONTROL_ZOOM_RATIO, ultrawideZoomRatio)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val targetZoom = if (currentLensFacing == CameraLensFacing.BACK_ULTRAWIDE && useLogicalZoomForUltrawide) {
+                    ultrawideZoomRatio
+                } else {
+                    1.0f
+                }
+                val zRange = characteristics?.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)
+                if (zRange != null) {
+                    set(CaptureRequest.CONTROL_ZOOM_RATIO, targetZoom.coerceIn(zRange.lower, zRange.upper))
+                }
             }
         }
 
@@ -332,19 +373,17 @@ class Camera2Manager(
     }
 
     private fun kelvinToRggb(kelvin: Int): RggbChannelVector {
-        val temp = (kelvin.coerceIn(2500, 9000)) / 100.0
-        val red = if (temp <= 66) 255.0 else 329.698727446 * (temp - 60).pow(-0.1332047592)
-        val green = if (temp <= 66) {
-            99.4708025861 * kotlin.math.ln(temp) - 161.1195681661
-        } else {
-            288.1221695283 * (temp - 60).pow(-0.0755148492)
-        }
-        val blue = if (temp >= 66) 255.0 else if (temp <= 19) 0.0 else 138.5177312231 * kotlin.math.ln(temp - 10) - 305.0447927307
+        // Normalized around neutral daylight (~5200K) with green ALWAYS fixed at 1.0f
+        // to prevent green cast on Pixel Tensor & HAL3 sensors.
+        val k = kelvin.coerceIn(2500, 9000).toFloat()
+        val delta = (k - 5200f) / 3800f // ~ -0.71 (warm) to +1.0 (cool)
+        val rGain = (1.0f + delta * 0.55f).coerceIn(0.65f, 1.85f)
+        val bGain = (1.0f - delta * 0.55f).coerceIn(0.65f, 1.85f)
+        return RggbChannelVector(rGain, 1.0f, 1.0f, bGain)
+    }
 
-        val rGain = (255.0 / red.coerceIn(1.0, 255.0)).toFloat().coerceIn(0.8f, 3.0f)
-        val gGain = (255.0 / green.coerceIn(1.0, 255.0)).toFloat().coerceIn(0.8f, 2.5f)
-        val bGain = (255.0 / blue.coerceIn(1.0, 255.0)).toFloat().coerceIn(0.8f, 3.0f)
-        return RggbChannelVector(rGain, gGain, gGain, bGain)
+    fun setManualWbActive(active: Boolean) {
+        manualWbActive = active
     }
 
     fun applyManualParameters(
@@ -403,19 +442,18 @@ class Camera2Manager(
                 builder.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
             }
 
-            builder.set(CaptureRequest.CONTROL_AWB_MODE, CameraMetadata.CONTROL_AWB_MODE_OFF)
-            builder.set(CaptureRequest.COLOR_CORRECTION_MODE, CameraMetadata.COLOR_CORRECTION_MODE_TRANSFORM_MATRIX)
-            builder.set(
-                CaptureRequest.COLOR_CORRECTION_TRANSFORM,
-                ColorSpaceTransform(
-                    intArrayOf(
-                        1, 1, 0, 1, 0, 1,
-                        0, 1, 1, 1, 0, 1,
-                        0, 1, 0, 1, 1, 1
-                    )
-                )
-            )
-            builder.set(CaptureRequest.COLOR_CORRECTION_GAINS, kelvinToRggb(whiteBalanceKelvin))
+            if (manualWbActive) {
+                builder.set(CaptureRequest.CONTROL_AWB_MODE, CameraMetadata.CONTROL_AWB_MODE_OFF)
+                val deviceCcm = latestRawResult?.get(CaptureResult.COLOR_CORRECTION_TRANSFORM)
+                if (deviceCcm != null) {
+                    builder.set(CaptureRequest.COLOR_CORRECTION_MODE, CameraMetadata.COLOR_CORRECTION_MODE_TRANSFORM_MATRIX)
+                    builder.set(CaptureRequest.COLOR_CORRECTION_TRANSFORM, deviceCcm)
+                }
+                builder.set(CaptureRequest.COLOR_CORRECTION_GAINS, kelvinToRggb(whiteBalanceKelvin))
+            } else {
+                builder.set(CaptureRequest.CONTROL_AWB_MODE, CameraMetadata.CONTROL_AWB_MODE_AUTO)
+                builder.set(CaptureRequest.COLOR_CORRECTION_MODE, CameraMetadata.COLOR_CORRECTION_MODE_FAST)
+            }
         } else {
             builder.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_ON)
             val evRange = chars?.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)
@@ -928,19 +966,18 @@ class Camera2Manager(
                 } else {
                     builder.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
                 }
-                builder.set(CaptureRequest.CONTROL_AWB_MODE, CameraMetadata.CONTROL_AWB_MODE_OFF)
-                builder.set(CaptureRequest.COLOR_CORRECTION_MODE, CameraMetadata.COLOR_CORRECTION_MODE_TRANSFORM_MATRIX)
-                builder.set(
-                    CaptureRequest.COLOR_CORRECTION_TRANSFORM,
-                    ColorSpaceTransform(
-                        intArrayOf(
-                            1, 1, 0, 1, 0, 1,
-                            0, 1, 1, 1, 0, 1,
-                            0, 1, 0, 1, 1, 1
-                        )
-                    )
-                )
-                builder.set(CaptureRequest.COLOR_CORRECTION_GAINS, kelvinToRggb(whiteBalanceKelvin))
+                if (manualWbActive) {
+                    builder.set(CaptureRequest.CONTROL_AWB_MODE, CameraMetadata.CONTROL_AWB_MODE_OFF)
+                    val deviceCcm = latestRawResult?.get(CaptureResult.COLOR_CORRECTION_TRANSFORM)
+                    if (deviceCcm != null) {
+                        builder.set(CaptureRequest.COLOR_CORRECTION_MODE, CameraMetadata.COLOR_CORRECTION_MODE_TRANSFORM_MATRIX)
+                        builder.set(CaptureRequest.COLOR_CORRECTION_TRANSFORM, deviceCcm)
+                    }
+                    builder.set(CaptureRequest.COLOR_CORRECTION_GAINS, kelvinToRggb(whiteBalanceKelvin))
+                } else {
+                    builder.set(CaptureRequest.CONTROL_AWB_MODE, CameraMetadata.CONTROL_AWB_MODE_AUTO)
+                    builder.set(CaptureRequest.COLOR_CORRECTION_MODE, CameraMetadata.COLOR_CORRECTION_MODE_FAST)
+                }
             } else {
                 builder.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
                 val evRange = chars?.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)
@@ -1014,24 +1051,34 @@ class Camera2Manager(
         watermarkEnabled: Boolean,
         watermarkStyle: WatermarkStyle,
         watermarkSignature: String,
+        watermarkFrameColor: WatermarkFrameColor = WatermarkFrameColor.WHITE,
+        watermarkPosition: WatermarkPosition = WatermarkPosition.BOTTOM,
+        watermarkFontStyle: WatermarkFontStyle = WatermarkFontStyle.CLASSIC_SERIF,
         location: Location?,
         onSaved: (String) -> Unit
     ) {
         val original = ColorGrading.decodeWithCorrectOrientation(bytes)
         val graded = ColorGrading.applyLeitzLookWithOptionalLut(context, ColorGrading.cropToAspectRatio(original, aspectRatio.ratio), look, customLutUri, classicVignette, filmGrainEnabled)
 
+        val applyWatermark: (Bitmap, Float) -> Bitmap = { bmp, ap ->
+            if (watermarkFrameColor != WatermarkFrameColor.WHITE || watermarkPosition != WatermarkPosition.BOTTOM || watermarkFontStyle != WatermarkFontStyle.CLASSIC_SERIF) {
+                ColorGrading.addCustomLeicaWatermark(
+                    bmp, lens.label, look.displayName, watermarkSignature,
+                    watermarkFrameColor, watermarkPosition, watermarkFontStyle
+                )
+            } else {
+                ColorGrading.addLeicaWatermark(bmp, lens.label, ap, shutterDenominator, iso, look.displayName, watermarkStyle, watermarkSignature)
+            }
+        }
+
         if (applyBokeh) {
             applyAiSubjectBokeh(graded, aperture) { bokehBitmap ->
-                val finalBitmap = if (watermarkEnabled) {
-                    ColorGrading.addLeicaWatermark(bokehBitmap, lens.label, aperture, shutterDenominator, iso, look.displayName, watermarkStyle, watermarkSignature)
-                } else bokehBitmap
+                val finalBitmap = if (watermarkEnabled) applyWatermark(bokehBitmap, aperture) else bokehBitmap
                 val name = writeBitmapToMediaStore(finalBitmap, look, location)
                 onSaved("Potret AI Tersimpan: $name")
             }
         } else {
-            val finalBitmap = if (watermarkEnabled) {
-                ColorGrading.addLeicaWatermark(graded, lens.label, lens.maxAperture, shutterDenominator, iso, look.displayName, watermarkStyle, watermarkSignature)
-            } else graded
+            val finalBitmap = if (watermarkEnabled) applyWatermark(graded, lens.maxAperture) else graded
             val name = writeBitmapToMediaStore(finalBitmap, look, location)
             onSaved("Tersimpan: $name (${look.displayName})")
         }

@@ -309,6 +309,7 @@ class MainActivity : ComponentActivity() {
                         },
                         onModeSelected = { mode ->
                             val isManual = mode == CameraMode.PRO
+                            if (!isManual) cameraManager.setManualWbActive(false)
                             uiState = uiState.copy(currentMode = mode, isManualMode = isManual)
                             cameraManager.applyManualParameters(
                                 isManual = isManual,
@@ -318,7 +319,9 @@ class MainActivity : ComponentActivity() {
                                 focusDistance = uiState.focusDistance,
                                 whiteBalanceKelvin = uiState.whiteBalanceKelvin,
                                 zoomRatio = uiState.activeLens.zoomRatio,
-                                flashEnabled = uiState.flashEnabled
+                                flashEnabled = uiState.flashEnabled,
+                                meteringMode = uiState.settings.meteringMode,
+                                longExposureSeconds = uiState.longExposureSeconds
                             )
                         },
                         onLookSelected = { look -> uiState = uiState.copy(activeLook = look) },
@@ -486,10 +489,11 @@ class MainActivity : ComponentActivity() {
                                 CameraLensFacing.BACK_ULTRAWIDE -> CameraLensFacing.FRONT
                                 CameraLensFacing.FRONT -> CameraLensFacing.BACK_MAIN
                             }
-                            uiState = uiState.copy(lensFacing = next)
+                            uiState = uiState.copy(lensFacing = next, zoomRatio = 1.0f)
                             activeTextureView?.let { tv -> cameraManager.openCamera(tv, next) }
                         },
                         onWbChanged = { kelvin ->
+                            cameraManager.setManualWbActive(true)
                             uiState = uiState.copy(whiteBalanceKelvin = kelvin)
                             cameraManager.applyManualParameters(
                                 isManual = true,
@@ -499,7 +503,9 @@ class MainActivity : ComponentActivity() {
                                 focusDistance = uiState.focusDistance,
                                 whiteBalanceKelvin = kelvin,
                                 zoomRatio = uiState.activeLens.zoomRatio,
-                                flashEnabled = uiState.flashEnabled
+                                flashEnabled = uiState.flashEnabled,
+                                meteringMode = uiState.settings.meteringMode,
+                                longExposureSeconds = uiState.longExposureSeconds
                             )
                         },
                         onToggleBkt = {
@@ -585,6 +591,17 @@ class MainActivity : ComponentActivity() {
                             if (::cameraManager.isInitialized) {
                                 cameraManager.configurePreviewTransform(tv, w, h)
                             }
+                        },
+                        onVideoProfileSelected = { profile ->
+                            val updated = uiState.settings.copy(
+                                videoResolution = if (profile.width >= 3840) com.falasyam.leiwa.model.VideoResolution.UHD_4K
+                                else com.falasyam.leiwa.model.VideoResolution.FHD_1080P,
+                                selectedVideoWidth = profile.width,
+                                selectedVideoHeight = profile.height,
+                                selectedVideoFps = profile.fps
+                            )
+                            uiState = uiState.copy(settings = updated, lastCapturedInfo = "Video: ${profile.label}")
+                            coroutineScope.launch { settingsRepo.saveSettings(updated) }
                         },
                         onSaveRecipe = { recipeName ->
                             val newRecipe = CameraRecipe(

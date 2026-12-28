@@ -75,7 +75,8 @@ fun CameraScreen(
     onToggleAeAfLock: () -> Unit = {},
     onLockAeAfAtPoint: (Float, Float) -> Unit = { _, _ -> },
     onAspectRatioChange: (AspectRatioOption) -> Unit = {},
-    onTextureViewSizeChanged: (TextureView, Int, Int) -> Unit = { _, _, _ -> }
+    onTextureViewSizeChanged: (TextureView, Int, Int) -> Unit = { _, _, _ -> },
+    onVideoProfileSelected: (VideoProfileOption) -> Unit = {}
 ) {
     val haptics = LocalHapticFeedback.current
     var managingRecipe by remember { mutableStateOf<CameraRecipe?>(null) }
@@ -215,12 +216,20 @@ fun CameraScreen(
                     }
                 }
                 .pointerInput(Unit) {
-                    detectTapGestures { offset ->
-                        if (state.settings.hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        val nx = (offset.x / size.width).coerceIn(0f, 1f)
-                        val ny = (offset.y / size.height).coerceIn(0f, 1f)
-                        onTapToFocus(nx, ny)
-                    }
+                    detectTapGestures(
+                        onTap = { offset ->
+                            if (state.settings.hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            val nx = (offset.x / size.width).coerceIn(0f, 1f)
+                            val ny = (offset.y / size.height).coerceIn(0f, 1f)
+                            onTapToFocus(nx, ny)
+                        },
+                        onLongPress = { offset ->
+                            if (state.settings.hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            val nx = (offset.x / size.width).coerceIn(0f, 1f)
+                            val ny = (offset.y / size.height).coerceIn(0f, 1f)
+                            onLockAeAfAtPoint(nx, ny)
+                        }
+                    )
                 }
         ) {
             AndroidView(
@@ -678,11 +687,15 @@ fun CameraScreen(
             Spacer(Modifier.height(8.dp))
 
             when (state.currentMode) {
-                CameraMode.PRO -> ProControlsPanel(state, onIsoChanged, onShutterChanged, onEvChanged, onFocusChanged, onWbChanged, onToggleBkt)
+                CameraMode.PRO -> ProControlsPanel(
+                    state, onIsoChanged, onShutterChanged, onEvChanged, onFocusChanged, onWbChanged, onToggleBkt,
+                    onMeteringChange = onMeteringChange,
+                    onLongExposureChange = onLongExposureChange
+                )
                 CameraMode.POTRET -> PortraitControlsPanel(state, onPortraitApertureChanged)
-                CameraMode.LEITZ_LOOK -> QuickLookStrip(state, onLookSelected)
-                CameraMode.FOTO -> QuickLookStrip(state, onLookSelected)
-                CameraMode.VIDEO -> VideoControlsStrip(state)
+                CameraMode.LEITZ_LOOK -> QuickLookStrip(state, onLookSelected, onApplyRecipe, onSaveRecipe)
+                CameraMode.FOTO -> QuickLookStrip(state, onLookSelected, onApplyRecipe, onSaveRecipe)
+                CameraMode.VIDEO -> VideoControlsStrip(state, onVideoProfileSelected)
                 CameraMode.MALAM -> Text(
                     "Mode Malam: Shutter 1/4s + High-Quality NR (Gunakan tripod / tahan stabil)",
                     color = LeicaAmber,
@@ -839,7 +852,9 @@ private fun ProControlsPanel(
     onEvChanged: (Int) -> Unit,
     onFocusChanged: (Float) -> Unit,
     onWbChanged: (Int) -> Unit,
-    onToggleBkt: () -> Unit
+    onToggleBkt: () -> Unit,
+    onMeteringChange: (MeteringMode) -> Unit = {},
+    onLongExposureChange: (Float) -> Unit = {}
 ) {
     Column(
         modifier = Modifier
@@ -847,9 +862,18 @@ private fun ProControlsPanel(
             .background(LeicaSurface, RoundedCornerShape(8.dp))
             .padding(10.dp)
     ) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Text("ISO: ${state.iso}", color = LeicaAmber, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-            Text("SS: 1/${state.shutterSpeedDenominator}s", color = LeicaWhite, fontSize = 12.sp)
+            val ssLabel = when {
+                state.longExposureSeconds > 0f -> "${state.longExposureSeconds.toInt()}s"
+                state.longExposureSeconds < 0f -> "BULB"
+                else -> "1/${state.shutterSpeedDenominator}s"
+            }
+            Text("SS: $ssLabel", color = LeicaWhite, fontSize = 12.sp)
             Text("EV: ${state.exposureCompensation}", color = LeicaWhite, fontSize = 12.sp)
             Text("WB: ${state.whiteBalanceKelvin}K", color = LeicaWhite, fontSize = 11.sp)
             Text(
@@ -858,6 +882,34 @@ private fun ProControlsPanel(
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.clickable { onToggleBkt() }
+            )
+            Text(
+                text = "M:${state.settings.meteringMode.label}",
+                color = LeicaAmber,
+                fontSize = 11.sp,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .border(1.dp, LeicaBorder, RoundedCornerShape(4.dp))
+                    .clickable {
+                        val all = MeteringMode.entries
+                        val next = all[(all.indexOf(state.settings.meteringMode) + 1) % all.size]
+                        onMeteringChange(next)
+                    }
+                    .padding(horizontal = 5.dp, vertical = 2.dp)
+            )
+            Text(
+                text = if (state.longExposureSeconds == 0f) "LE:Off" else if (state.longExposureSeconds < 0f) "LE:Bulb" else "LE:${state.longExposureSeconds.toInt()}s",
+                color = if (state.longExposureSeconds != 0f) LeicaRed else LeicaGray,
+                fontSize = 11.sp,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .border(1.dp, LeicaBorder, RoundedCornerShape(4.dp))
+                    .clickable {
+                        val steps = listOf(0f, 1f, 4f, 8f, -1f)
+                        val idx = steps.indexOfFirst { it == state.longExposureSeconds }.takeIf { it >= 0 } ?: 0
+                        onLongExposureChange(steps[(idx + 1) % steps.size])
+                    }
+                    .padding(horizontal = 5.dp, vertical = 2.dp)
             )
         }
         Slider(
@@ -904,12 +956,20 @@ private fun PortraitControlsPanel(state: CameraUiState, onApertureChange: (Float
 }
 
 @Composable
-private fun QuickLookStrip(state: CameraUiState, onLookSelected: (LeitzLookProfile) -> Unit) {
+private fun QuickLookStrip(
+    state: CameraUiState,
+    onLookSelected: (LeitzLookProfile) -> Unit,
+    onApplyRecipe: (CameraRecipe) -> Unit = {},
+    onSaveRecipe: (String) -> Unit = {}
+) {
+    var showSaveDialog by remember { mutableStateOf(false) }
+    var recipeName by remember { mutableStateOf("") }
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
         LeitzLookProfile.entries.forEach { look ->
             val selected = look == state.activeLook
@@ -923,25 +983,125 @@ private fun QuickLookStrip(state: CameraUiState, onLookSelected: (LeitzLookProfi
                 Text(look.displayName, color = LeicaWhite, fontSize = 11.sp)
             }
         }
+        state.customRecipes.forEach { recipe ->
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(LeicaSurface)
+                    .border(1.dp, LeicaAmber, RoundedCornerShape(6.dp))
+                    .clickable { onApplyRecipe(recipe) }
+                    .padding(horizontal = 10.dp, vertical = 8.dp)
+            ) {
+                Text(recipe.name, color = LeicaAmber, fontSize = 11.sp)
+            }
+        }
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .border(1.dp, LeicaBorder, RoundedCornerShape(6.dp))
+                .clickable {
+                    recipeName = "${state.activeLook.displayName.split(" ").last()} ${state.customRecipes.size + 1}"
+                    showSaveDialog = true
+                }
+                .padding(horizontal = 10.dp, vertical = 8.dp)
+        ) {
+            Text("+ Recipe", color = LeicaWhite, fontSize = 11.sp)
+        }
+    }
+    if (showSaveDialog) {
+        AlertDialog(
+            onDismissRequest = { showSaveDialog = false },
+            containerColor = LeicaSurface,
+            title = { Text("Simpan Recipe", color = LeicaWhite) },
+            text = {
+                OutlinedTextField(
+                    value = recipeName,
+                    onValueChange = { recipeName = it },
+                    label = { Text("Nama Recipe", fontSize = 12.sp) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val clean = recipeName.trim()
+                    if (clean.isNotEmpty()) onSaveRecipe(clean)
+                    showSaveDialog = false
+                }) { Text("Simpan", color = LeicaAmber) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSaveDialog = false }) { Text("Batal", color = LeicaGray) }
+            }
+        )
     }
 }
 
 @Composable
-private fun VideoControlsStrip(state: CameraUiState) {
+private fun VideoControlsStrip(
+    state: CameraUiState,
+    onVideoProfileSelected: (VideoProfileOption) -> Unit = {}
+) {
+    var showProfileMenu by remember { mutableStateOf(false) }
+    val profiles = if (state.supportedVideoProfiles.isNotEmpty()) state.supportedVideoProfiles else listOf(
+        VideoProfileOption(3840, 2160, 30, 38_000_000, "4K UHD • 30fps"),
+        VideoProfileOption(3840, 2160, 24, 32_000_000, "4K UHD • 24fps"),
+        VideoProfileOption(1920, 1080, 60, 24_000_000, "1080p FHD • 60fps"),
+        VideoProfileOption(1920, 1080, 30, 14_000_000, "1080p FHD • 30fps"),
+        VideoProfileOption(1920, 1080, 24, 12_000_000, "1080p FHD • 24fps"),
+        VideoProfileOption(1280, 720, 30, 8_000_000, "720p HD • 30fps")
+    )
+    val resLabel = when {
+        state.settings.selectedVideoHeight >= 2160 -> "4K"
+        state.settings.selectedVideoHeight >= 1440 -> "2K"
+        else -> "${state.settings.selectedVideoHeight}p"
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .background(LeicaSurface, RoundedCornerShape(8.dp))
             .padding(10.dp),
-        horizontalArrangement = Arrangement.SpaceBetween
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
     ) {
         Text("Shutter 180°", color = LeicaGray, fontSize = 12.sp)
-        Text(
-            if (state.isRecordingVideo) "MEREKAM • ${formatTime(state.recordingSeconds)}" else "1080p • 24 FPS",
-            color = if (state.isRecordingVideo) LeicaRed else LeicaWhite,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold
-        )
+        Box {
+            Text(
+                if (state.isRecordingVideo) "MEREKAM • ${formatTime(state.recordingSeconds)}"
+                else "$resLabel • ${state.settings.selectedVideoFps}fps ▾",
+                color = if (state.isRecordingVideo) LeicaRed else LeicaWhite,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .border(1.dp, if (state.isRecordingVideo) LeicaRed else LeicaBorder, RoundedCornerShape(4.dp))
+                    .clickable(enabled = !state.isRecordingVideo) { showProfileMenu = true }
+                    .padding(horizontal = 8.dp, vertical = 3.dp)
+            )
+            DropdownMenu(
+                expanded = showProfileMenu,
+                onDismissRequest = { showProfileMenu = false },
+                modifier = Modifier.background(LeicaSurface)
+            ) {
+                profiles.forEach { profile ->
+                    val selected = state.settings.selectedVideoWidth == profile.width &&
+                        state.settings.selectedVideoHeight == profile.height &&
+                        state.settings.selectedVideoFps == profile.fps
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                profile.label,
+                                color = if (selected) LeicaAmber else LeicaWhite,
+                                fontSize = 13.sp
+                            )
+                        },
+                        onClick = {
+                            showProfileMenu = false
+                            onVideoProfileSelected(profile)
+                        }
+                    )
+                }
+            }
+        }
         Text("Stereo 48kHz", color = LeicaAmber, fontSize = 12.sp)
     }
 }

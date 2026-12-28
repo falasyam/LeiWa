@@ -118,12 +118,17 @@ object ColorGrading {
      * Left: Leica Red Dot + Lens Name | Right: f/1.4 • 1/250s • ISO 100
      */
     fun cropToAspectRatio(source: Bitmap, targetRatio: Float): Bitmap {
+        val effectiveRatio = when {
+            source.height > source.width && targetRatio > 1f -> 1f / targetRatio
+            source.width > source.height && targetRatio < 1f -> 1f / targetRatio
+            else -> targetRatio
+        }
         val srcRatio = source.width.toFloat() / source.height.toFloat()
-        if (kotlin.math.abs(srcRatio - targetRatio) < 0.02f) return source
-        val (cropW, cropH) = if (srcRatio > targetRatio) {
-            (source.height * targetRatio).toInt() to source.height
+        if (kotlin.math.abs(srcRatio - effectiveRatio) < 0.02f) return source
+        val (cropW, cropH) = if (srcRatio > effectiveRatio) {
+            (source.height * effectiveRatio).toInt() to source.height
         } else {
-            source.width to (source.width / targetRatio).toInt()
+            source.width to (source.width / effectiveRatio).toInt()
         }
         val x = ((source.width - cropW) / 2).coerceAtLeast(0)
         val y = ((source.height - cropH) / 2).coerceAtLeast(0)
