@@ -261,6 +261,11 @@ class Camera2Manager(
     }
 
     private fun setupImageReaders() {
+        jpegImageReader?.close()
+        jpegImageReader = null
+        rawImageReader?.close()
+        rawImageReader = null
+
         val map = characteristics?.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP) ?: return
         val jpegSize = map.getOutputSizes(ImageFormat.JPEG)?.maxByOrNull { it.width * it.height }
             ?: Size(4000, 3000)
@@ -701,13 +706,21 @@ class Camera2Manager(
                 setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
                 setAudioSamplingRate(48000)
                 setAudioEncodingBitRate(192000)
-                setOrientationHint(90)
+                setOrientationHint(if (currentLensFacing == CameraLensFacing.FRONT) 270 else 90)
                 prepare()
             }
 
-            texture.setDefaultBufferSize(resolution.width, resolution.height)
+            texture.setDefaultBufferSize(videoWidth, videoHeight)
             val previewSurface = Surface(texture)
             val recorderSurface = mediaRecorder!!.surface
+
+            val supportedFpsRanges = characteristics
+                ?.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+                ?.toList()
+                ?: emptyList()
+            val bestFpsRange = supportedFpsRanges.firstOrNull { it.lower == videoFps && it.upper == videoFps }
+                ?: supportedFpsRanges.firstOrNull { it.upper == videoFps }
+                ?: supportedFpsRanges.minByOrNull { kotlin.math.abs(it.upper - videoFps) }
 
             previewRequestBuilder = camera.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
                 addTarget(previewSurface)
@@ -718,14 +731,19 @@ class Camera2Manager(
                     if (eisEnabled) CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON
                     else CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF
                 )
-                // 180° shutter angle rule for 24fps => 1/48s
-                if (videoSlowShutter != VideoSlowShutter.AUTO) {
+                if (videoSlowShutter != VideoSlowShutter.AUTO && supportsManualSensor) {
+                    val expRange = characteristics?.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)
+                    val safeExp = if (expRange != null) {
+                        videoSlowShutter.exposureNanos.coerceIn(expRange.lower, expRange.upper)
+                    } else {
+                        videoSlowShutter.exposureNanos
+                    }
                     set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_OFF)
-                    set(CaptureRequest.SENSOR_EXPOSURE_TIME, videoSlowShutter.exposureNanos)
+                    set(CaptureRequest.SENSOR_EXPOSURE_TIME, safeExp)
                 } else {
-                    set(CaptureRequest.SENSOR_EXPOSURE_TIME, 1_000_000_000L / (videoFps * 2L).coerceAtLeast(24L))
+                    set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_ON)
                 }
-                set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, android.util.Range(videoFps, videoFps))
+                bestFpsRange?.let { set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, it) }
             }
 
             configureSession(camera, listOf(previewSurface, recorderSurface), object : CameraCaptureSession.StateCallback() {
@@ -878,30 +896,82 @@ class Camera2Manager(
                 rawImageReader?.surface?.let { builder.addTarget(it) }
             }
 
-            if (isNightMode) {
+            val chars = characteristics
+            if (isNightMode && supportsManualSensor) {
                 builder.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_OFF)
-                builder.set(CaptureRequest.SENSOR_SENSITIVITY, iso.coerceAtLeast(800))
-                builder.set(CaptureRequest.SENSOR_EXPOSURE_TIME, 1_000_000_000L / 4L) // 1/4s long exposure
+                val isoRange = chars?.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)
+                val safeIso = if (isoRange != null) iso.coerceAtLeast(800).coerceIn(isoRange.lower, isoRange.upper) else iso.coerceAtLeast(800)
+                val expRange = chars?.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)
+                val safeExp = if (expRange != null) (1_000_000_000L / 4L).coerceIn(expRange.lower, expRange.upper) else 1_000_000_000L / 4L
+                builder.set(CaptureRequest.SENSOR_SENSITIVITY, safeIso)
+                builder.set(CaptureRequest.SENSOR_EXPOSURE_TIME, safeExp)
                 builder.set(CaptureRequest.NOISE_REDUCTION_MODE, CameraMetadata.NOISE_REDUCTION_MODE_HIGH_QUALITY)
-            } else if (isManual) {
+            } else if (isManual && supportsManualSensor) {
                 builder.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_OFF)
-                builder.set(CaptureRequest.SENSOR_SENSITIVITY, iso)
-                val expNanos = if (longExposureSeconds > 0f) {
+                val isoRange = chars?.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)
+                val safeIso = if (isoRange != null) iso.coerceIn(isoRange.lower, isoRange.upper) else iso.coerceIn(50, 3200)
+                builder.set(CaptureRequest.SENSOR_SENSITIVITY, safeIso)
+                val rawExpNanos = if (longExposureSeconds > 0f) {
                     (longExposureSeconds * 1_000_000_000L).toLong()
                 } else if (longExposureSeconds < 0f) {
                     30_000_000_000L // Bulb mode max 30s safe cap
                 } else {
                     1_000_000_000L / max(1, shutterDenominator)
                 }
-                builder.set(CaptureRequest.SENSOR_EXPOSURE_TIME, expNanos)
-                builder.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_OFF)
-                builder.set(CaptureRequest.LENS_FOCUS_DISTANCE, focusDistance)
+                val expRange = chars?.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)
+                val safeExp = if (expRange != null) rawExpNanos.coerceIn(expRange.lower, expRange.upper) else rawExpNanos.coerceAtLeast(100_000L)
+                builder.set(CaptureRequest.SENSOR_EXPOSURE_TIME, safeExp)
+                val minFocusDist = chars?.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
+                if (minFocusDist > 0f) {
+                    builder.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_OFF)
+                    builder.set(CaptureRequest.LENS_FOCUS_DISTANCE, focusDistance.coerceIn(0f, minFocusDist))
+                } else {
+                    builder.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
+                }
                 builder.set(CaptureRequest.CONTROL_AWB_MODE, CameraMetadata.CONTROL_AWB_MODE_OFF)
+                builder.set(CaptureRequest.COLOR_CORRECTION_MODE, CameraMetadata.COLOR_CORRECTION_MODE_TRANSFORM_MATRIX)
+                builder.set(
+                    CaptureRequest.COLOR_CORRECTION_TRANSFORM,
+                    ColorSpaceTransform(
+                        intArrayOf(
+                            1, 1, 0, 1, 0, 1,
+                            0, 1, 1, 1, 0, 1,
+                            0, 1, 0, 1, 1, 1
+                        )
+                    )
+                )
                 builder.set(CaptureRequest.COLOR_CORRECTION_GAINS, kelvinToRggb(whiteBalanceKelvin))
             } else {
                 builder.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
-                builder.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, evOffset)
+                val evRange = chars?.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)
+                val safeEv = if (evRange != null) evOffset.coerceIn(evRange.lower, evRange.upper) else evOffset
+                builder.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, safeEv)
             }
+
+            // Ensure captured photo matches active lens zoom (including logical UW < 1.0x)
+            val effectiveZoom = if (currentLensFacing == CameraLensFacing.BACK_ULTRAWIDE && useLogicalZoomForUltrawide) {
+                ultrawideZoomRatio
+            } else {
+                lens.zoomRatio
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val zRange = chars?.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)
+                if (zRange != null) {
+                    builder.set(CaptureRequest.CONTROL_ZOOM_RATIO, effectiveZoom.coerceIn(zRange.lower, zRange.upper))
+                }
+            } else {
+                sensorArraySize?.let { rect ->
+                    val clampedZoom = effectiveZoom.coerceIn(1.0f, 5.0f)
+                    val cropW = (rect.width() / clampedZoom).toInt()
+                    val cropH = (rect.height() / clampedZoom).toInt()
+                    val left = (rect.width() - cropW) / 2
+                    val top = (rect.height() - cropH) / 2
+                    builder.set(CaptureRequest.SCALER_CROP_REGION, Rect(left, top, left + cropW, top + cropH))
+                }
+            }
+
+            val sensorOrientation = chars?.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
+            builder.set(CaptureRequest.JPEG_ORIENTATION, sensorOrientation)
 
             if (location != null) {
                 builder.set(CaptureRequest.JPEG_GPS_LOCATION, location)
