@@ -88,6 +88,7 @@ class Camera2Manager(
     private var useLogicalZoomForUltrawide: Boolean = false
     private var ultrawideZoomRatio: Float = 0.6f
     private var manualWbActive: Boolean = false
+    private var cameraOpenRetryCount: Int = 0
     @Volatile private var deviceOrientationDegrees: Int = 0
     private val orientationListener = object : OrientationEventListener(context) {
         override fun onOrientationChanged(orientation: Int) {
@@ -138,6 +139,7 @@ class Camera2Manager(
         }
 
         // Close any previous camera session before switching lens
+        val hadOpenCamera = cameraDevice != null || captureSession != null
         captureSession?.close()
         captureSession = null
         cameraDevice?.close()
@@ -161,26 +163,56 @@ class Camera2Manager(
         val diagnostics = getSensorDiagnostics()
         mainHandler.post { onCapabilitiesReady(profiles, diagnostics) }
 
-        try {
-            cameraManager.openCamera(id, object : CameraDevice.StateCallback() {
-                override fun onOpened(camera: CameraDevice) {
-                    cameraDevice = camera
-                    createPreviewSession(textureView)
-                }
+        val openAction = Runnable {
+            try {
+                cameraManager.openCamera(id, object : CameraDevice.StateCallback() {
+                    override fun onOpened(camera: CameraDevice) {
+                        cameraOpenRetryCount = 0
+                        cameraDevice = camera
+                        createPreviewSession(textureView)
+                    }
 
-                override fun onDisconnected(camera: CameraDevice) {
-                    camera.close()
-                    cameraDevice = null
-                }
+                    override fun onDisconnected(camera: CameraDevice) {
+                        camera.close()
+                        cameraDevice = null
+                    }
 
-                override fun onError(camera: CameraDevice, error: Int) {
-                    camera.close()
-                    cameraDevice = null
-                    onStatusMessage("Error kamera: $error")
-                }
-            }, backgroundHandler)
-        } catch (e: Exception) {
-            onStatusMessage("Gagal membuka kamera: ${e.message}")
+                    override fun onError(camera: CameraDevice, error: Int) {
+                        camera.close()
+                        cameraDevice = null
+                        val isTransient = error == CameraDevice.StateCallback.ERROR_CAMERA_IN_USE ||
+                            error == CameraDevice.StateCallback.ERROR_MAX_CAMERAS_IN_USE ||
+                            error == CameraDevice.StateCallback.ERROR_CAMERA_DISABLED
+                        if (isTransient && cameraOpenRetryCount < 1) {
+                            cameraOpenRetryCount++
+                            backgroundHandler?.postDelayed({
+                                if (cameraDevice == null && currentTextureView === textureView) {
+                                    openCamera(textureView, facing)
+                                }
+                            }, 400L)
+                            return
+                        }
+                        cameraOpenRetryCount = 0
+                        val reason = when (error) {
+                            CameraDevice.StateCallback.ERROR_CAMERA_IN_USE -> "sedang dipakai aplikasi lain"
+                            CameraDevice.StateCallback.ERROR_MAX_CAMERAS_IN_USE -> "batas kamera aktif tercapai"
+                            CameraDevice.StateCallback.ERROR_CAMERA_DISABLED -> "dinonaktifkan sementara / izin privasi"
+                            CameraDevice.StateCallback.ERROR_CAMERA_DEVICE -> "error perangkat kamera"
+                            CameraDevice.StateCallback.ERROR_CAMERA_SERVICE -> "error layanan kamera"
+                            else -> "kode $error"
+                        }
+                        onStatusMessage("Error kamera ($error): $reason")
+                    }
+                }, backgroundHandler)
+            } catch (e: Exception) {
+                onStatusMessage("Gagal membuka kamera: ${e.message}")
+            }
+        }
+
+        if (hadOpenCamera) {
+            backgroundHandler?.postDelayed(openAction, 150L) ?: openAction.run()
+        } else {
+            openAction.run()
         }
     }
 
