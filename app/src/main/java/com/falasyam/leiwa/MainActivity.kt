@@ -73,6 +73,14 @@ class MainActivity : ComponentActivity() {
                 }
                 var currentScreen by remember { mutableStateOf("camera") }
                 var editingUri by remember { mutableStateOf<Uri?>(null) }
+                var latestThumbnail by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+
+                LaunchedEffect(uiState.lastCapturedInfo) {
+                    if (uiState.lastCapturedInfo != null) {
+                        delay(2200)
+                        uiState = uiState.copy(lastCapturedInfo = null)
+                    }
+                }
 
                 remember {
                     cameraManager = Camera2Manager(
@@ -87,6 +95,9 @@ class MainActivity : ComponentActivity() {
                                 supportedVideoProfiles = profiles,
                                 sensorDiagnostics = diagnostics
                             )
+                        },
+                        onThumbnailUpdated = { thumb ->
+                            latestThumbnail = thumb
                         }
                     )
                     horizonSensor = HorizonLevelSensor(this@MainActivity) { angle, _, isLevel ->
@@ -603,6 +614,7 @@ class MainActivity : ComponentActivity() {
                             uiState = uiState.copy(settings = updated, lastCapturedInfo = "Video: ${profile.label}")
                             coroutineScope.launch { settingsRepo.saveSettings(updated) }
                         },
+                        latestThumbnail = latestThumbnail,
                         onSaveRecipe = { recipeName ->
                             val newRecipe = CameraRecipe(
                                 id = "custom_${System.currentTimeMillis()}",

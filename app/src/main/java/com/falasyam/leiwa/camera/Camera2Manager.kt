@@ -45,7 +45,8 @@ import kotlin.math.pow
 class Camera2Manager(
     private val context: Context,
     private val onStatusMessage: (String) -> Unit,
-    private val onCapabilitiesReady: (List<VideoProfileOption>, String) -> Unit = { _, _ -> }
+    private val onCapabilitiesReady: (List<VideoProfileOption>, String) -> Unit = { _, _ -> },
+    private val onThumbnailUpdated: (Bitmap) -> Unit = {}
 ) {
     private val cameraManager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
     private val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
@@ -876,8 +877,11 @@ class Camera2Manager(
             if (shutterSoundEnabled) shutterSound.play(MediaActionSound.STOP_VIDEO_RECORDING)
 
             activeVideoFile?.let { file ->
-                val savedName = exportVideoToMediaStore(file)
-                onSaved("Video tersimpan: $savedName")
+                val videoToExport = file
+                Thread {
+                    val savedName = exportVideoToMediaStore(videoToExport)
+                    mainHandler.post { onSaved("Video tersimpan: $savedName") }
+                }.start()
             }
             currentTextureView?.let { createPreviewSession(it) }
         } catch (e: Exception) {
@@ -895,8 +899,17 @@ class Camera2Manager(
         }
         val uri = context.contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
         if (uri != null) {
+            try {
+                val retriever = android.media.MediaMetadataRetriever()
+                retriever.setDataSource(file.absolutePath)
+                retriever.getFrameAtTime(0)?.let { frame ->
+                    val thumb = Bitmap.createScaledBitmap(frame, 128, 128, true)
+                    mainHandler.post { onThumbnailUpdated(thumb) }
+                }
+                retriever.release()
+            } catch (_: Exception) {}
             context.contentResolver.openOutputStream(uri)?.use { out ->
-                file.inputStream().use { input -> input.copyTo(out) }
+                file.inputStream().buffered(64 * 1024).use { input -> input.copyTo(out, 64 * 1024) }
             }
             file.delete()
         }
@@ -1125,14 +1138,28 @@ class Camera2Manager(
         if (applyBokeh) {
             applyAiSubjectBokeh(graded, aperture) { bokehBitmap ->
                 val finalBitmap = if (watermarkEnabled) applyWatermark(bokehBitmap, aperture) else bokehBitmap
+                val thumb = createSquareThumbnail(finalBitmap)
+                mainHandler.post { onThumbnailUpdated(thumb) }
                 val name = writeBitmapToMediaStore(finalBitmap, look, location)
                 onSaved("Potret AI Tersimpan: $name")
             }
         } else {
             val finalBitmap = if (watermarkEnabled) applyWatermark(graded, lens.maxAperture) else graded
+            val thumb = createSquareThumbnail(finalBitmap)
+            mainHandler.post { onThumbnailUpdated(thumb) }
             val name = writeBitmapToMediaStore(finalBitmap, look, location)
             onSaved("Tersimpan: $name (${look.displayName})")
         }
+    }
+
+    private fun createSquareThumbnail(source: Bitmap, size: Int = 128): Bitmap {
+        val side = minOf(source.width, source.height)
+        val x = (source.width - side) / 2
+        val y = (source.height - side) / 2
+        val square = Bitmap.createBitmap(source, x, y, side, side)
+        val scaled = Bitmap.createScaledBitmap(square, size, size, true)
+        if (square != source && square != scaled) square.recycle()
+        return scaled
     }
 
     private fun applyAiSubjectBokeh(
@@ -1240,8 +1267,8 @@ class Camera2Manager(
         val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
         val name = "LEICA_${timestamp}.jpg"
         val tempFile = File(context.cacheDir, name)
-        tempFile.outputStream().use { out ->
-            bitmap.compress(Bitmap.CompressFormat.JPEG, 95, out)
+        tempFile.outputStream().buffered(64 * 1024).use { out ->
+            bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
         }
 
         try {

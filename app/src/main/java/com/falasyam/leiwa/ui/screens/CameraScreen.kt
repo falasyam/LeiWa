@@ -1,9 +1,19 @@
 package com.falasyam.leiwa.ui.screens
 
+import android.graphics.Bitmap
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.RenderEffect
 import android.os.Build
 import android.view.TextureView
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import com.falasyam.leiwa.camera.ColorGrading
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -76,7 +86,8 @@ fun CameraScreen(
     onLockAeAfAtPoint: (Float, Float) -> Unit = { _, _ -> },
     onAspectRatioChange: (AspectRatioOption) -> Unit = {},
     onTextureViewSizeChanged: (TextureView, Int, Int) -> Unit = { _, _, _ -> },
-    onVideoProfileSelected: (VideoProfileOption) -> Unit = {}
+    onVideoProfileSelected: (VideoProfileOption) -> Unit = {},
+    latestThumbnail: Bitmap? = null
 ) {
     val haptics = LocalHapticFeedback.current
     var managingRecipe by remember { mutableStateOf<CameraRecipe?>(null) }
@@ -756,10 +767,29 @@ fun CameraScreen(
                         .size(48.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(LeicaSurfaceVariant)
-                        .border(1.dp, LeicaBorder, RoundedCornerShape(8.dp)),
+                        .border(1.dp, LeicaBorder, RoundedCornerShape(8.dp))
+                        .clickable { onOpenGallery() },
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Default.PhotoLibrary, contentDescription = "Galeri", tint = LeicaWhite, modifier = Modifier.clickable { onOpenGallery() })
+                    AnimatedContent(
+                        targetState = latestThumbnail,
+                        transitionSpec = {
+                            (fadeIn(tween(220)) + scaleIn(initialScale = 0.72f, animationSpec = tween(220)))
+                                .togetherWith(fadeOut(tween(150)))
+                        },
+                        label = "galleryThumbAnim"
+                    ) { thumb ->
+                        if (thumb != null) {
+                            Image(
+                                bitmap = thumb.asImageBitmap(),
+                                contentDescription = "Galeri",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Icon(Icons.Default.PhotoLibrary, contentDescription = "Galeri", tint = LeicaWhite)
+                        }
+                    }
                 }
 
                 // Shutter / Record Toggle Button

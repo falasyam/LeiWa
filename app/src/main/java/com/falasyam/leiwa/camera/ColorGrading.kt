@@ -98,16 +98,22 @@ object ColorGrading {
         }
 
         if (applyGrain) {
-            val gPaint = Paint().apply { strokeWidth = 1f }
-            val sampleCount = ((source.width * source.height) / 140).coerceIn(2500, 28000)
-            for (i in 0 until sampleCount) {
-                val x = Random.nextFloat() * source.width
-                val y = Random.nextFloat() * source.height
-                val alpha = Random.nextInt(12, 34)
-                val shade = if (Random.nextBoolean()) 255 else 0
-                gPaint.color = Color.argb(alpha, shade, shade, shade)
-                canvas.drawPoint(x, y, gPaint)
+            val sampleCount = ((source.width * source.height) / 300).coerceIn(2000, 12000)
+            val half = sampleCount / 2
+            val lightPts = FloatArray(half * 2)
+            val darkPts = FloatArray(half * 2)
+            val w = source.width.toFloat()
+            val h = source.height.toFloat()
+            for (i in 0 until half) {
+                lightPts[i * 2] = Random.nextFloat() * w
+                lightPts[i * 2 + 1] = Random.nextFloat() * h
+                darkPts[i * 2] = Random.nextFloat() * w
+                darkPts[i * 2 + 1] = Random.nextFloat() * h
             }
+            val gPaint = Paint().apply { strokeWidth = 1.5f; color = Color.argb(20, 255, 255, 255) }
+            canvas.drawPoints(lightPts, gPaint)
+            gPaint.color = Color.argb(20, 0, 0, 0)
+            canvas.drawPoints(darkPts, gPaint)
         }
 
         return output
