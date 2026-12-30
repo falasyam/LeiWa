@@ -260,6 +260,16 @@ fun SettingsScreen(
             ToggleRow("Tone Curve Leica (Foto)", settings.toneCurveEnabled) {
                 onUpdateSettings(settings.copy(toneCurveEnabled = it))
             }
+            Text("Filter Black Mist (Difusi Highlight)", color = LeicaWhite, fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp))
+            Row(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                com.falasyam.leiwa.model.BlackMistFilter.entries.forEach { bm ->
+                    FilterChip(
+                        selected = settings.blackMistFilter == bm,
+                        onClick = { onUpdateSettings(settings.copy(blackMistFilter = bm)) },
+                        label = { Text(bm.label, fontSize = 11.sp) }
+                    )
+                }
+            }
 
             SectionHeader("EFEK REAL-TIME VIEWFINDER")
             ToggleRow("Film Grain di Viewfinder", settings.viewfinderGrainEnabled) {

@@ -118,6 +118,20 @@ enum class MonochromOpticalFilter(val label: String) {
     RED("Merah")
 }
 
+enum class BlackMistFilter(val label: String) {
+    OFF("Off"),
+    QUARTER("1/4"),
+    HALF("1/2")
+}
+
+enum class LeicaBokehSignature(val label: String) {
+    STANDARD("Standar"),
+    DOC_35MM_BW("35mm B&W"),
+    SWIRLY_50MM("50mm Swirl"),
+    PORTRAIT_75MM("75mm Potret"),
+    SOFT_90MM("90mm Soft")
+}
+
 enum class GridOverlayOption(val label: String) {
     NONE("Off"),
     RULE_OF_THIRDS("3x3"),
@@ -179,6 +193,8 @@ data class CameraSettings(
     val vintageSwirlyBokehEnabled: Boolean = false,
     val leicaShutterSoundType: LeicaShutterSoundType = LeicaShutterSoundType.M6_CLASSIC,
     val monochromFilter: MonochromOpticalFilter = MonochromOpticalFilter.ORANGE,
+    val blackMistFilter: BlackMistFilter = BlackMistFilter.OFF,
+    val leicaBokehSignature: LeicaBokehSignature = LeicaBokehSignature.PORTRAIT_75MM,
     val lookIntensity: Float = 1.0f,
     val autoStraightenEnabled: Boolean = false,
     val intervalTimer: IntervalTimerOption = IntervalTimerOption.OFF,

@@ -3,6 +3,7 @@ package com.falasyam.leiwa.camera
 import android.content.Context
 import android.graphics.*
 import androidx.exifinterface.media.ExifInterface
+import com.falasyam.leiwa.model.BlackMistFilter
 import com.falasyam.leiwa.model.LeitzLookProfile
 import com.falasyam.leiwa.model.MonochromOpticalFilter
 import com.falasyam.leiwa.model.WatermarkFontStyle
@@ -265,6 +266,62 @@ object ColorGrading {
         return rotated
     }
 
+    private fun applyBlackMistFilter(output: Bitmap, canvas: Canvas, filter: BlackMistFilter) {
+        val isHalf = filter == BlackMistFilter.HALF
+        val scaleDiv = if (isHalf) 14 else 18
+        val smallW = (output.width / scaleDiv).coerceAtLeast(16)
+        val smallH = (output.height / scaleDiv).coerceAtLeast(16)
+        val small = Bitmap.createScaledBitmap(output, smallW, smallH, true)
+        val bloom = Bitmap.createScaledBitmap(small, output.width, output.height, true)
+        small.recycle()
+
+        // Isolate highlights & bloom via SCREEN blend (soft halation around lamps & sky)
+        val threshold = if (isHalf) -105f else -135f
+        val gain = if (isHalf) 1.50f else 1.32f
+        val opacity = if (isHalf) 0.52f else 0.30f
+        val mistPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            colorFilter = ColorMatrixColorFilter(
+                ColorMatrix(
+                    floatArrayOf(
+                        gain, 0f, 0f, 0f, threshold,
+                        0f, gain, 0f, 0f, threshold,
+                        0f, 0f, gain, 0f, threshold,
+                        0f, 0f, 0f, opacity, 0f
+                    )
+                )
+            )
+            xfermode = PorterDuffXfermode(PorterDuff.Mode.SCREEN)
+        }
+        canvas.drawBitmap(bloom, 0f, 0f, mistPaint)
+        bloom.recycle()
+
+        // Subtle lifted black floor characteristic of optical Black Mist glass
+        val lift = if (isHalf) 14 else 7
+        val liftPaint = Paint().apply {
+            color = Color.argb(lift, 240, 238, 232)
+            xfermode = PorterDuffXfermode(PorterDuff.Mode.SCREEN)
+        }
+        canvas.drawRect(0f, 0f, output.width.toFloat(), output.height.toFloat(), liftPaint)
+    }
+
+    /**
+     * Soft-focus glow pass reminiscent of the Leica 90mm Thambar / Master Lens 90mm Soft Focus.
+     */
+    fun applySoftFocusGlow(source: Bitmap, intensity: Float = 0.28f): Bitmap {
+        val out = source.copy(Bitmap.Config.ARGB_8888, true)
+        val canvas = Canvas(out)
+        val small = Bitmap.createScaledBitmap(source, (source.width / 10).coerceAtLeast(16), (source.height / 10).coerceAtLeast(16), true)
+        val soft = Bitmap.createScaledBitmap(small, source.width, source.height, true)
+        small.recycle()
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            alpha = (intensity.coerceIn(0.05f, 0.5f) * 255f).toInt()
+            xfermode = PorterDuffXfermode(PorterDuff.Mode.LIGHTEN)
+        }
+        canvas.drawBitmap(soft, 0f, 0f, paint)
+        soft.recycle()
+        return out
+    }
+
     fun straightenBitmap(source: Bitmap, angleDegrees: Float): Bitmap {
         val clamped = angleDegrees.coerceIn(-10f, 10f)
         if (kotlin.math.abs(clamped) < 0.8f) return source
@@ -299,13 +356,14 @@ object ColorGrading {
         applyHalation: Boolean = false,
         monochromFilter: MonochromOpticalFilter = MonochromOpticalFilter.ORANGE,
         lookIntensity: Float = 1.0f,
-        aperture: Float = 2.0f
+        aperture: Float = 2.0f,
+        blackMistFilter: BlackMistFilter = BlackMistFilter.OFF
     ): Bitmap {
         val base = if (!customLutUri.isNullOrBlank()) {
             val lut = CubeLutParser.parseFromUri(context, customLutUri)
             if (lut != null) CubeLutParser.applyLutToBitmap(source, lut) else source
         } else source
-        return applyLeitzLook(base, look, applyVignette, applyGrain, applyToneCurve, applyHalation, monochromFilter, lookIntensity, aperture)
+        return applyLeitzLook(base, look, applyVignette, applyGrain, applyToneCurve, applyHalation, monochromFilter, lookIntensity, aperture, blackMistFilter)
     }
 
     fun applyLeitzLook(
@@ -317,7 +375,8 @@ object ColorGrading {
         applyHalation: Boolean = false,
         monochromFilter: MonochromOpticalFilter = MonochromOpticalFilter.ORANGE,
         lookIntensity: Float = 1.0f,
-        aperture: Float = 2.0f
+        aperture: Float = 2.0f,
+        blackMistFilter: BlackMistFilter = BlackMistFilter.OFF
     ): Bitmap {
         val output = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(output)
@@ -373,6 +432,11 @@ object ColorGrading {
             canvas.drawBitmap(upscaled, 0f, 0f, glowPaint)
             if (small != output) small.recycle()
             if (upscaled != output) upscaled.recycle()
+        }
+
+        // Physical Tiffen / NiSi Black Mist diffusion filter (1/4 subtle, 1/2 dreamy cinema bloom)
+        if (blackMistFilter != BlackMistFilter.OFF) {
+            applyBlackMistFilter(output, canvas, blackMistFilter)
         }
 
         // Subtle vintage micro chromatic aberration / edge lens glow for wide apertures (f/0.95 - f/1.4)

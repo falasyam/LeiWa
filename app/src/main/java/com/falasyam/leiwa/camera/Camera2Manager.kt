@@ -1019,6 +1019,8 @@ class Camera2Manager(
         vintageSwirlyBokehEnabled: Boolean = false,
         lensDistortionCorrection: Boolean = true,
         monochromFilter: MonochromOpticalFilter = MonochromOpticalFilter.ORANGE,
+        blackMistFilter: BlackMistFilter = BlackMistFilter.OFF,
+        leicaBokehSignature: LeicaBokehSignature = LeicaBokehSignature.PORTRAIT_75MM,
         lookIntensity: Float = 1.0f,
         autoStraightenEnabled: Boolean = false,
         horizonAngleDegrees: Float = 0f,
@@ -1064,6 +1066,8 @@ class Camera2Manager(
                 vintageHalationEnabled = vintageHalationEnabled,
                 vintageSwirlyBokehEnabled = vintageSwirlyBokehEnabled,
                 monochromFilter = monochromFilter,
+                blackMistFilter = blackMistFilter,
+                leicaBokehSignature = leicaBokehSignature,
                 lookIntensity = lookIntensity,
                 autoStraightenEnabled = autoStraightenEnabled,
                 horizonAngleDegrees = horizonAngleDegrees,
@@ -1228,6 +1232,8 @@ class Camera2Manager(
         vintageHalationEnabled: Boolean = false,
         vintageSwirlyBokehEnabled: Boolean = false,
         monochromFilter: MonochromOpticalFilter = MonochromOpticalFilter.ORANGE,
+        blackMistFilter: BlackMistFilter = BlackMistFilter.OFF,
+        leicaBokehSignature: LeicaBokehSignature = LeicaBokehSignature.PORTRAIT_75MM,
         lookIntensity: Float = 1.0f,
         autoStraightenEnabled: Boolean = false,
         horizonAngleDegrees: Float = 0f,
@@ -1249,7 +1255,8 @@ class Camera2Manager(
             applyHalation = vintageHalationEnabled,
             monochromFilter = monochromFilter,
             lookIntensity = lookIntensity,
-            aperture = effectiveAperture
+            aperture = effectiveAperture,
+            blackMistFilter = blackMistFilter
         )
 
         val applyWatermark: (Bitmap, Float) -> Bitmap = { bmp, ap ->
@@ -1305,12 +1312,25 @@ class Camera2Manager(
         )
 
         if (applyBokeh) {
-            applyAiSubjectBokeh(graded, aperture, vintageSwirlyBokehEnabled) { bokehBitmap ->
-                val finalBitmap = if (watermarkEnabled) applyWatermark(bokehBitmap, aperture) else bokehBitmap
+            val sigSwirl = vintageSwirlyBokehEnabled || leicaBokehSignature == LeicaBokehSignature.SWIRLY_50MM
+            val bokehInput = if (leicaBokehSignature == LeicaBokehSignature.DOC_35MM_BW) {
+                ColorGrading.applyLeitzLook(
+                    graded, LeitzLookProfile.MONOCHROM_HC,
+                    applyVignette = true, applyGrain = true, applyToneCurve = false,
+                    monochromFilter = MonochromOpticalFilter.ORANGE
+                )
+            } else {
+                graded
+            }
+            applyAiSubjectBokeh(bokehInput, aperture, sigSwirl, leicaBokehSignature) { bokehBitmap ->
+                val styled = if (leicaBokehSignature == LeicaBokehSignature.SOFT_90MM) {
+                    ColorGrading.applySoftFocusGlow(bokehBitmap, intensity = 0.28f)
+                } else bokehBitmap
+                val finalBitmap = if (watermarkEnabled) applyWatermark(styled, aperture) else styled
                 val thumb = createSquareThumbnail(finalBitmap)
                 mainHandler.post { onThumbnailUpdated(thumb) }
                 val name = writeBitmapToMediaStore(finalBitmap, look, location, exifMeta, sharedTimestamp)
-                onSaved("Potret AI Tersimpan: $name")
+                onSaved("Potret ${leicaBokehSignature.label}: $name")
             }
         } else {
             val baseBitmap = if (vintageSwirlyBokehEnabled) {
@@ -1575,6 +1595,7 @@ class Camera2Manager(
         source: Bitmap,
         aperture: Float,
         swirlyBokeh: Boolean = false,
+        signature: LeicaBokehSignature = LeicaBokehSignature.PORTRAIT_75MM,
         onComplete: (Bitmap) -> Unit
     ) {
         val inputImage = InputImage.fromBitmap(source, 0)
@@ -1586,7 +1607,14 @@ class Camera2Manager(
                     return@addOnSuccessListener
                 }
 
-                val blurFactor = ((8.0f - aperture) / 7.05f).coerceIn(0.08f, 1.0f)
+                val sigScale = when (signature) {
+                    LeicaBokehSignature.PORTRAIT_75MM -> 1.05f
+                    LeicaBokehSignature.SOFT_90MM -> 0.90f
+                    LeicaBokehSignature.SWIRLY_50MM -> 0.95f
+                    LeicaBokehSignature.DOC_35MM_BW -> 0.72f
+                    LeicaBokehSignature.STANDARD -> 0.85f
+                }
+                val blurFactor = (((8.0f - aperture) / 7.05f) * sigScale).coerceIn(0.08f, 1.0f)
                 val creamyBg = createCreamyBokehBackground(source, blurFactor)
                 val blurred = if (swirlyBokeh) {
                     applyOpticalSwirl(creamyBg, strength = 0.55f + blurFactor * 0.35f)

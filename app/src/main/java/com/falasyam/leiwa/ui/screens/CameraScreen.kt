@@ -103,7 +103,9 @@ fun CameraScreen(
     onShareRecipe: (CameraRecipe) -> Unit = {},
     onLookIntensityChange: (Float) -> Unit = {},
     shutterBlink: Boolean = false,
-    liveBokehPreview: Bitmap? = null
+    liveBokehPreview: Bitmap? = null,
+    onBlackMistFilterChange: (BlackMistFilter) -> Unit = {},
+    onBokehSignatureChange: (LeicaBokehSignature) -> Unit = {}
 ) {
     val haptics = LocalHapticFeedback.current
     var managingRecipe by remember { mutableStateOf<CameraRecipe?>(null) }
@@ -857,6 +859,21 @@ fun CameraScreen(
                             .clickable { onToggleGrain() }
                             .padding(horizontal = 6.dp, vertical = 3.dp)
                     )
+                    Text(
+                        text = "BM:${state.settings.blackMistFilter.label}",
+                        color = if (state.settings.blackMistFilter != BlackMistFilter.OFF) LeicaAmber else LeicaGray,
+                        fontSize = 10.sp,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(Color.Black.copy(alpha = 0.68f))
+                            .border(1.dp, if (state.settings.blackMistFilter != BlackMistFilter.OFF) LeicaAmber else LeicaBorder, RoundedCornerShape(4.dp))
+                            .clickable {
+                                val all = BlackMistFilter.entries
+                                val next = all[(all.indexOf(state.settings.blackMistFilter) + 1) % all.size]
+                                onBlackMistFilterChange(next)
+                            }
+                            .padding(horizontal = 6.dp, vertical = 3.dp)
+                    )
                     if (state.activeLook == LeitzLookProfile.MONOCHROM || state.activeLook == LeitzLookProfile.MONOCHROM_HC) {
                         Text(
                             text = "F:${state.settings.monochromFilter.label}",
@@ -956,7 +973,7 @@ fun CameraScreen(
                     onLongExposureChange = onLongExposureChange,
                     onToggleAeAfLock = onToggleAeAfLock
                 )
-                CameraMode.POTRET -> PortraitControlsPanel(state, onPortraitApertureChanged)
+                CameraMode.POTRET -> PortraitControlsPanel(state, onPortraitApertureChanged, onBokehSignatureChange)
                 CameraMode.LEITZ_LOOK -> QuickLookStrip(
                     state, onLookSelected, onApplyRecipe, onSaveRecipe,
                     onManageRecipe = { recipe ->
@@ -1289,7 +1306,11 @@ private fun ProControlsPanel(
 }
 
 @Composable
-private fun PortraitControlsPanel(state: CameraUiState, onApertureChange: (Float) -> Unit) {
+private fun PortraitControlsPanel(
+    state: CameraUiState,
+    onApertureChange: (Float) -> Unit,
+    onBokehSignatureChange: (LeicaBokehSignature) -> Unit = {}
+) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1297,10 +1318,31 @@ private fun PortraitControlsPanel(state: CameraUiState, onApertureChange: (Float
             .padding(10.dp)
     ) {
         Text(
-            text = "Aperture Bokeh (Software): f/${"%.1f".format(state.portraitAperture)}",
+            text = "Master Lens: ${state.settings.leicaBokehSignature.label}  •  f/${"%.1f".format(state.portraitAperture)}",
             color = LeicaWhite,
             fontSize = 12.sp
         )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(top = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            LeicaBokehSignature.entries.forEach { sig ->
+                val active = state.settings.leicaBokehSignature == sig
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(if (active) LeicaRed else LeicaSurfaceVariant)
+                        .border(1.dp, if (active) LeicaRed else LeicaBorder, RoundedCornerShape(5.dp))
+                        .clickable { onBokehSignatureChange(sig) }
+                        .padding(horizontal = 8.dp, vertical = 5.dp)
+                ) {
+                    Text(sig.label, color = LeicaWhite, fontSize = 10.sp)
+                }
+            }
+        }
         Slider(
             value = state.portraitAperture,
             onValueChange = onApertureChange,

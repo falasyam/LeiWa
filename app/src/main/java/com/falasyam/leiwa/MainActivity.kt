@@ -144,6 +144,8 @@ class MainActivity : ComponentActivity() {
                         vintageSwirlyBokehEnabled = s.vintageSwirlyBokehEnabled,
                         lensDistortionCorrection = s.lensDistortionCorrection,
                         monochromFilter = s.monochromFilter,
+                        blackMistFilter = s.blackMistFilter,
+                        leicaBokehSignature = s.leicaBokehSignature,
                         lookIntensity = s.lookIntensity,
                         autoStraightenEnabled = s.autoStraightenEnabled,
                         horizonAngleDegrees = uiState.horizonAngleDegrees,
@@ -706,6 +708,16 @@ class MainActivity : ComponentActivity() {
                         },
                         shutterBlink = shutterBlink,
                         liveBokehPreview = liveBokehPreview,
+                        onBlackMistFilterChange = { bm ->
+                            val updated = uiState.settings.copy(blackMistFilter = bm)
+                            uiState = uiState.copy(settings = updated, lastCapturedInfo = "Black Mist: ${bm.label}")
+                            coroutineScope.launch { settingsRepo.saveSettings(updated) }
+                        },
+                        onBokehSignatureChange = { sig ->
+                            val updated = uiState.settings.copy(leicaBokehSignature = sig)
+                            uiState = uiState.copy(settings = updated, lastCapturedInfo = "Bokeh: ${sig.label}")
+                            coroutineScope.launch { settingsRepo.saveSettings(updated) }
+                        },
                         onAspectRatioChange = { ratio ->
                             val updated = uiState.settings.copy(aspectRatio = ratio)
                             uiState = uiState.copy(settings = updated)
