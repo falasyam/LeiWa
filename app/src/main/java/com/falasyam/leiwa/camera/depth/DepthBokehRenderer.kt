@@ -236,25 +236,38 @@ object DepthBokehRenderer {
             coc
         }
 
-        // Scanline-by-scanline full-resolution composite (no huge IntArray allocations)
+        // Scanline-by-scanline full-resolution composite with bilinear CoC interpolation
+        // (eliminates stair-stepping/pixel blocks at subject edges when zoomed in)
         val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val srcRow = IntArray(w)
         val lRow = IntArray(w)
         val mRow = IntArray(w)
         val sRow = IntArray(w)
         val outRow = IntArray(w)
-        val xMap = IntArray(w) { x -> ((x.toFloat() / w) * (ww - 1)).toInt().coerceIn(0, ww - 1) }
+        val xScaled = FloatArray(w) { x -> (x.toFloat() / (w - 1).coerceAtLeast(1)) * (ww - 1) }
 
         for (y in 0 until h) {
-            val wy = ((y.toFloat() / h) * (wh - 1)).toInt().coerceIn(0, wh - 1)
-            val cocOff = wy * ww
+            val fy = (y.toFloat() / (h - 1).coerceAtLeast(1)) * (wh - 1)
+            val y0 = fy.toInt().coerceIn(0, wh - 1)
+            val y1 = (y0 + 1).coerceIn(0, wh - 1)
+            val wy = fy - y0
+            val row0 = y0 * ww
+            val row1 = y1 * ww
+
             source.getPixels(srcRow, 0, w, 0, y, w, 1)
             lightBlur.getPixels(lRow, 0, w, 0, y, w, 1)
             medBlur.getPixels(mRow, 0, w, 0, y, w, 1)
             strongBlur.getPixels(sRow, 0, w, 0, y, w, 1)
 
             for (x in 0 until w) {
-                val coc = cocMap[cocOff + xMap[x]]
+                val fx = xScaled[x]
+                val x0 = fx.toInt().coerceIn(0, ww - 1)
+                val x1 = (x0 + 1).coerceIn(0, ww - 1)
+                val wx = fx - x0
+                val top = cocMap[row0 + x0] * (1f - wx) + cocMap[row0 + x1] * wx
+                val bot = cocMap[row1 + x0] * (1f - wx) + cocMap[row1 + x1] * wx
+                val coc = (top * (1f - wy) + bot * wy).coerceIn(0f, 1f)
+
                 if (coc < 0.02f) {
                     outRow[x] = srcRow[x]
                     continue
@@ -274,7 +287,7 @@ object DepthBokehRenderer {
                 val bG = (pB shr 8) and 0xFF
                 val bB = pB and 0xFF
 
-                val grain = if (coc > 0.25f) Random.nextInt(-2, 3) else 0
+                val grain = if (coc > 0.30f) Random.nextInt(-1, 2) else 0
                 val r = (aR * (1f - t) + bR * t + grain).toInt().coerceIn(0, 255)
                 val g = (aG * (1f - t) + bG * t + grain).toInt().coerceIn(0, 255)
                 val b = (aB * (1f - t) + bB * t + grain).toInt().coerceIn(0, 255)
@@ -319,15 +332,27 @@ object DepthBokehRenderer {
         val srcRow = IntArray(w)
         val blurRow = IntArray(w)
         val outRow = IntArray(w)
-        val xMap = IntArray(w) { x -> ((x.toFloat() / w) * (ww - 1)).toInt().coerceIn(0, ww - 1) }
+        val xScaled = FloatArray(w) { x -> (x.toFloat() / (w - 1).coerceAtLeast(1)) * (ww - 1) }
 
         for (y in 0 until h) {
-            val wy = ((y.toFloat() / h) * (wh - 1)).toInt().coerceIn(0, wh - 1)
-            val mOff = wy * ww
+            val fy = (y.toFloat() / (h - 1).coerceAtLeast(1)) * (wh - 1)
+            val y0 = fy.toInt().coerceIn(0, wh - 1)
+            val y1 = (y0 + 1).coerceIn(0, wh - 1)
+            val wy = fy - y0
+            val row0 = y0 * ww
+            val row1 = y1 * ww
+
             source.getPixels(srcRow, 0, w, 0, y, w, 1)
             blurred.getPixels(blurRow, 0, w, 0, y, w, 1)
             for (x in 0 until w) {
-                val conf = refinedMask[mOff + xMap[x]]
+                val fx = xScaled[x]
+                val x0 = fx.toInt().coerceIn(0, ww - 1)
+                val x1 = (x0 + 1).coerceIn(0, ww - 1)
+                val wx = fx - x0
+                val top = refinedMask[row0 + x0] * (1f - wx) + refinedMask[row0 + x1] * wx
+                val bot = refinedMask[row1 + x0] * (1f - wx) + refinedMask[row1 + x1] * wx
+                val conf = (top * (1f - wy) + bot * wy).coerceIn(0f, 1f)
+
                 if (conf > 0.78f) {
                     outRow[x] = srcRow[x]
                 } else if (conf < 0.28f) {

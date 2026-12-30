@@ -1451,11 +1451,14 @@ class Camera2Manager(
     private fun createCreamyBokehBackground(
         source: Bitmap,
         blurFactor: Float,
-        enableCatEye: Boolean = false
+        enableCatEye: Boolean = false,
+        fgMask: FloatArray? = null,
+        fgMaskW: Int = 0,
+        fgMaskH: Int = 0
     ): Bitmap {
         val w = source.width
         val h = source.height
-        val maxDim = 640f
+        val maxDim = 960f
         val downScale = (maxDim / maxOf(w, h).toFloat()).coerceAtMost(1.0f)
         val dw = (w * downScale).toInt().coerceAtLeast(32)
         val dh = (h * downScale).toInt().coerceAtLeast(32)
@@ -1464,6 +1467,12 @@ class Camera2Manager(
         val work = Bitmap.createScaledBitmap(source, dw, dh, true)
         val pixels = IntArray(n)
         work.getPixels(pixels, 0, dw, 0, 0, dw, dh)
+
+        // Optional anti-bleed foreground mask resampled to bokeh working resolution
+        val bgWeight = if (fgMask != null && fgMaskW > 0 && fgMaskH > 0) {
+            val resampled = DepthBokehRenderer.resampleMap(fgMask, fgMaskW, fgMaskH, dw, dh)
+            FloatArray(n) { i -> (1f - resampled[i]).coerceIn(0.06f, 1.0f) }
+        } else null
 
         // Fast sRGB -> linear LUT (gamma 2.2)
         val toLin = FloatArray(256) { i -> Math.pow((i / 255.0), 2.2).toFloat() }
@@ -1483,57 +1492,70 @@ class Camera2Manager(
             lumaSrgb[i] = (0.299f * r + 0.587f * g + 0.114f * b) / 255f
         }
 
-        // Base creamy background: fast separable box blur in linear light
-        val baseRadius = (2 + (blurFactor * blurFactor * 9f).toInt()).coerceIn(2, 11)
+        // Base creamy background: weighted separable box blur in linear light (suppresses subject halo bleed)
+        val baseRadius = (2 + (blurFactor * blurFactor * 12f).toInt()).coerceIn(2, 14)
         val rTmp = FloatArray(n)
         val gTmp = FloatArray(n)
         val bTmp = FloatArray(n)
-        val rBase = rLin.copyOf()
-        val gBase = gLin.copyOf()
-        val bBase = bLin.copyOf()
+        val wTmp = FloatArray(n)
+        val rBase = FloatArray(n) { i -> rLin[i] * (bgWeight?.get(i) ?: 1f) }
+        val gBase = FloatArray(n) { i -> gLin[i] * (bgWeight?.get(i) ?: 1f) }
+        val bBase = FloatArray(n) { i -> bLin[i] * (bgWeight?.get(i) ?: 1f) }
+        val wBase = FloatArray(n) { i -> bgWeight?.get(i) ?: 1f }
         val passes = if (blurFactor > 0.45f) 2 else 1
 
         repeat(passes) {
             for (y in 0 until dh) {
                 val off = y * dw
-                var rs = 0f; var gs = 0f; var bs = 0f; var cnt = 0
+                var rs = 0f; var gs = 0f; var bs = 0f; var ws = 0f
                 val initEnd = baseRadius.coerceAtMost(dw - 1)
-                for (x in 0..initEnd) { rs += rBase[off + x]; gs += gBase[off + x]; bs += bBase[off + x]; cnt++ }
+                for (x in 0..initEnd) {
+                    val idx = off + x
+                    rs += rBase[idx]; gs += gBase[idx]; bs += bBase[idx]; ws += wBase[idx]
+                }
                 for (x in 0 until dw) {
                     val idx = off + x
-                    rTmp[idx] = rs / cnt; gTmp[idx] = gs / cnt; bTmp[idx] = bs / cnt
+                    val inv = if (ws > 0.0001f) 1f / ws else 1f
+                    rTmp[idx] = rs * inv; gTmp[idx] = gs * inv; bTmp[idx] = bs * inv; wTmp[idx] = 1f
                     val addX = x + baseRadius + 1
-                    if (addX < dw) { rs += rBase[off + addX]; gs += gBase[off + addX]; bs += bBase[off + addX]; cnt++ }
+                    if (addX < dw) {
+                        val ai = off + addX
+                        rs += rBase[ai]; gs += gBase[ai]; bs += bBase[ai]; ws += wBase[ai]
+                    }
                     val remX = x - baseRadius
-                    if (remX >= 0) { rs -= rBase[off + remX]; gs -= gBase[off + remX]; bs -= bBase[off + remX]; cnt-- }
+                    if (remX >= 0) {
+                        val ri = off + remX
+                        rs -= rBase[ri]; gs -= gBase[ri]; bs -= bBase[ri]; ws -= wBase[ri]
+                    }
                 }
             }
             for (x in 0 until dw) {
-                var rs = 0f; var gs = 0f; var bs = 0f; var cnt = 0
+                var rs = 0f; var gs = 0f; var bs = 0f; var ws = 0f
                 val initEnd = baseRadius.coerceAtMost(dh - 1)
                 for (y in 0..initEnd) {
                     val idx = y * dw + x
-                    rs += rTmp[idx]; gs += gTmp[idx]; bs += bTmp[idx]; cnt++
+                    rs += rTmp[idx]; gs += gTmp[idx]; bs += bTmp[idx]; ws += wTmp[idx]
                 }
                 for (y in 0 until dh) {
                     val idx = y * dw + x
-                    rBase[idx] = rs / cnt; gBase[idx] = gs / cnt; bBase[idx] = bs / cnt
+                    val inv = if (ws > 0.0001f) 1f / ws else 1f
+                    rBase[idx] = rs * inv; gBase[idx] = gs * inv; bBase[idx] = bs * inv; wBase[idx] = 1f
                     val addY = y + baseRadius + 1
                     if (addY < dh) {
                         val ai = addY * dw + x
-                        rs += rTmp[ai]; gs += gTmp[ai]; bs += bTmp[ai]; cnt++
+                        rs += rTmp[ai]; gs += gTmp[ai]; bs += bTmp[ai]; ws += wTmp[ai]
                     }
                     val remY = y - baseRadius
                     if (remY >= 0) {
                         val ri = remY * dw + x
-                        rs -= rTmp[ri]; gs -= gTmp[ri]; bs -= bTmp[ri]; cnt--
+                        rs -= rTmp[ri]; gs -= gTmp[ri]; bs -= bTmp[ri]; ws -= wTmp[ri]
                     }
                 }
             }
         }
 
-        // True 2D circular bokeh ball scatter for bright highlights / point lights
-        val discRadius = (3 + (blurFactor * blurFactor * 11f).toInt()).coerceIn(3, 14)
+        // True 2D circular bokeh ball scatter (stride = 1 so no dot/grid pattern when zoomed in)
+        val discRadius = (4 + (blurFactor * blurFactor * 14f).toInt()).coerceIn(4, 18)
         val rDisc = rBase.copyOf()
         val gDisc = gBase.copyOf()
         val bDisc = bBase.copyOf()
@@ -1550,8 +1572,7 @@ class Camera2Manager(
                 if (dist <= discRadius + 0.5f) {
                     val nd = dist * invR
                     val edgeAA = ((discRadius + 0.5f - dist) / 1.0f).coerceIn(0f, 1f)
-                    // Subtle optical spherical-aberration rim ring (soap-bubble hint)
-                    val rim = if (nd in 0.78f..0.99f) 1.18f else 0.96f
+                    val rim = if (nd in 0.78f..0.99f) 1.16f else 0.96f
                     val wt = edgeAA * rim
                     kDx.add(dx)
                     kDy.add(dy)
@@ -1567,21 +1588,18 @@ class Camera2Manager(
         val maxRad = kotlin.math.sqrt(cx * cx + cy * cy).coerceAtLeast(1f)
         val threshold = 0.68f
         val invRange = 1f / (1f - threshold)
-        // Step by 2 when disc is large for crisp speed while keeping continuous glowing balls
-        val stride = if (discRadius >= 9) 2 else 1
-        val energyCompensation = (stride * stride).toFloat()
 
-        var y = 0
-        while (y < dh) {
+        for (y in 0 until dh) {
             val rowOff = y * dw
-            var x = 0
-            while (x < dw) {
+            for (x in 0 until dw) {
                 val i = rowOff + x
+                // Suppress bright foreground highlights from blooming outward onto the background
+                val bgW = bgWeight?.get(i) ?: 1f
+                if (bgW < 0.25f) continue
                 val luma = lumaSrgb[i]
                 if (luma > threshold) {
                     val excess = ((luma - threshold) * invRange).coerceIn(0f, 1f)
-                    // HDR-like highlight boost so small bulbs expand into luminous orbs
-                    val boost = excess * excess * 4.2f * energyCompensation * normScale
+                    val boost = excess * excess * 4.2f * bgW * normScale
                     val er = rLin[i] * boost
                     val eg = gLin[i] * boost
                     val eb = bLin[i] * boost
@@ -1597,7 +1615,6 @@ class Camera2Manager(
                         for (k in 0 until kCount) {
                             val ox = kDx[k].toFloat()
                             val oy = kDy[k].toFloat()
-                            // Compress radially (cat's-eye) while keeping tangential axis round
                             val radialProj = ox * ux + oy * uy
                             val sx = x + (ox - ux * radialProj * (1f - squash)).toInt()
                             val sy = y + (oy - uy * radialProj * (1f - squash)).toInt()
@@ -1623,9 +1640,7 @@ class Camera2Manager(
                         }
                     }
                 }
-                x += stride
             }
-            y += stride
         }
 
         // Gentle filmic highlight roll-off & linear -> sRGB output
@@ -1847,9 +1862,9 @@ class Camera2Manager(
                     try {
                         val depthMap = depthEstimator.estimateDepth(source)
                         if (depthMap != null) {
-                            val lightBlur = createCreamyBokehBackground(source, (blurFactor * 0.38f).coerceIn(0.08f, 1.0f), enableCatEye = swirlyBokeh)
-                            val medBlur = createCreamyBokehBackground(source, (blurFactor * 0.72f).coerceIn(0.12f, 1.0f), enableCatEye = swirlyBokeh)
-                            val strongBase = createCreamyBokehBackground(source, blurFactor, enableCatEye = swirlyBokeh)
+                            val lightBlur = createCreamyBokehBackground(source, (blurFactor * 0.38f).coerceIn(0.08f, 1.0f), enableCatEye = swirlyBokeh, fgMask = subjectMask, fgMaskW = mw, fgMaskH = mh)
+                            val medBlur = createCreamyBokehBackground(source, (blurFactor * 0.72f).coerceIn(0.12f, 1.0f), enableCatEye = swirlyBokeh, fgMask = subjectMask, fgMaskW = mw, fgMaskH = mh)
+                            val strongBase = createCreamyBokehBackground(source, blurFactor, enableCatEye = swirlyBokeh, fgMask = subjectMask, fgMaskW = mw, fgMaskH = mh)
                             val strongBlur = if (swirlyBokeh) {
                                 applyOpticalSwirl(strongBase, strength = 0.55f + blurFactor * 0.35f)
                             } else strongBase
@@ -1873,7 +1888,7 @@ class Camera2Manager(
                         } else if (subjectMask == null) {
                             onComplete(applyRadialBokehFallback(source, aperture, swirlyBokeh))
                         } else {
-                            val creamyBg = createCreamyBokehBackground(source, blurFactor, enableCatEye = swirlyBokeh)
+                            val creamyBg = createCreamyBokehBackground(source, blurFactor, enableCatEye = swirlyBokeh, fgMask = subjectMask, fgMaskW = mw, fgMaskH = mh)
                             val blurred = if (swirlyBokeh) {
                                 applyOpticalSwirl(creamyBg, strength = 0.55f + blurFactor * 0.35f)
                             } else creamyBg
