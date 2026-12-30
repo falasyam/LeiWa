@@ -1038,6 +1038,8 @@ class Camera2Manager(
 
         val location = if (geotaggingEnabled) getLastKnownLocation() else null
         val sharedTimestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        val nightStackFrames = if (isNightMode && !bracketingEnabled) 3 else 1
+        val nightBuffers = if (nightStackFrames > 1) mutableListOf<ByteArray>() else null
 
         jpegReader.setOnImageAvailableListener({ reader ->
             val image = reader.acquireNextImage() ?: return@setOnImageAvailableListener
@@ -1046,8 +1048,21 @@ class Camera2Manager(
             buffer.get(bytes)
             image.close()
 
+            val finalBytes: ByteArray
+            val stackedOverride: Bitmap?
+            if (nightBuffers != null) {
+                nightBuffers.add(bytes)
+                if (nightBuffers.size < nightStackFrames) return@setOnImageAvailableListener
+                stackedOverride = averageNightFrames(nightBuffers)
+                finalBytes = nightBuffers.first()
+            } else {
+                stackedOverride = null
+                finalBytes = bytes
+            }
+
             processAndSaveJpeg(
-                bytes = bytes,
+                bytes = finalBytes,
+                stackedBitmap = stackedOverride,
                 look = look,
                 lens = lens,
                 iso = iso,
@@ -1089,7 +1104,11 @@ class Camera2Manager(
         }, backgroundHandler)
 
         val requests = mutableListOf<CaptureRequest>()
-        val evSteps = if (bracketingEnabled && !isManual) listOf(-2, 0, 2) else listOf(0)
+        val evSteps = when {
+            isNightMode && !bracketingEnabled -> listOf(0, 0, 0)
+            bracketingEnabled && !isManual -> listOf(-2, 0, 2)
+            else -> listOf(0)
+        }
 
         for (evOffset in evSteps) {
             val builder = camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE)
@@ -1208,8 +1227,54 @@ class Camera2Manager(
         }
     }
 
+    private fun averageNightFrames(frames: List<ByteArray>): Bitmap? {
+        if (frames.isEmpty()) return null
+        val bitmaps = frames.mapNotNull {
+            try { ColorGrading.decodeWithCorrectOrientation(it) } catch (_: Exception) { null }
+        }
+        if (bitmaps.isEmpty()) return null
+        if (bitmaps.size == 1) return bitmaps.first()
+        val w = bitmaps.first().width
+        val h = bitmaps.first().height
+        val count = bitmaps.size
+        val accR = IntArray(w * h)
+        val accG = IntArray(w * h)
+        val accB = IntArray(w * h)
+        val rowBuf = IntArray(w)
+        bitmaps.forEachIndexed { idx, bmp ->
+            val src = if (bmp.width == w && bmp.height == h) bmp else Bitmap.createScaledBitmap(bmp, w, h, true)
+            for (y in 0 until h) {
+                src.getPixels(rowBuf, 0, w, 0, y, w, 1)
+                val off = y * w
+                for (x in 0 until w) {
+                    val p = rowBuf[x]
+                    accR[off + x] += (p shr 16) and 0xFF
+                    accG[off + x] += (p shr 8) and 0xFF
+                    accB[off + x] += p and 0xFF
+                }
+            }
+            if (src !== bmp) src.recycle()
+            if (idx > 0) bmp.recycle()
+        }
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        for (y in 0 until h) {
+            val off = y * w
+            for (x in 0 until w) {
+                rowBuf[x] = Color.rgb(
+                    (accR[off + x] / count).coerceIn(0, 255),
+                    (accG[off + x] / count).coerceIn(0, 255),
+                    (accB[off + x] / count).coerceIn(0, 255)
+                )
+            }
+            out.setPixels(rowBuf, 0, w, 0, y, w, 1)
+        }
+        bitmaps.first().recycle()
+        return out
+    }
+
     private fun processAndSaveJpeg(
         bytes: ByteArray,
+        stackedBitmap: Bitmap? = null,
         look: LeitzLookProfile,
         lens: LensSimulation,
         iso: Int,
@@ -1241,7 +1306,7 @@ class Camera2Manager(
         location: Location?,
         onSaved: (String) -> Unit
     ) {
-        val decoded = ColorGrading.decodeWithCorrectOrientation(bytes)
+        val decoded = stackedBitmap ?: ColorGrading.decodeWithCorrectOrientation(bytes)
         val oriented = if (autoStraightenEnabled) ColorGrading.straightenBitmap(decoded, horizonAngleDegrees) else decoded
         val effectiveAperture = if (applyBokeh) aperture else lens.maxAperture
         val graded = ColorGrading.applyLeitzLookWithOptionalLut(

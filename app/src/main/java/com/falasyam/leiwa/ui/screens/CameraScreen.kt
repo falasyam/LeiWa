@@ -25,6 +25,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
@@ -45,6 +46,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -263,6 +266,22 @@ fun CameraScreen(
                         }
                     }
                 }
+                .pointerInput(state.activeLook) {
+                    var dragTotal = 0f
+                    detectHorizontalDragGestures(
+                        onDragStart = { dragTotal = 0f },
+                        onHorizontalDrag = { _, dragAmount -> dragTotal += dragAmount },
+                        onDragEnd = {
+                            if (kotlin.math.abs(dragTotal) > 90f) {
+                                val looks = LeitzLookProfile.entries
+                                val cur = looks.indexOf(state.activeLook).coerceAtLeast(0)
+                                val next = if (dragTotal < 0f) (cur + 1) % looks.size else (cur - 1 + looks.size) % looks.size
+                                if (state.settings.hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onLookSelected(looks[next])
+                            }
+                        }
+                    )
+                }
                 .pointerInput(Unit) {
                     detectTapGestures(
                         onTap = { offset ->
@@ -341,6 +360,31 @@ fun CameraScreen(
 
             // Overlays: Framelines, Dynamic Horizon Level, Focus Peaking, Zebra Pattern
             Canvas(modifier = Modifier.fillMaxSize()) {
+                // Live Viewfinder Black Mist & Halation Diffusion Preview
+                if (state.settings.blackMistFilter != BlackMistFilter.OFF || state.settings.vintageHalationEnabled) {
+                    val mistAlpha = when (state.settings.blackMistFilter) {
+                        BlackMistFilter.HALF -> 0.14f
+                        BlackMistFilter.QUARTER -> 0.08f
+                        BlackMistFilter.OFF -> 0f
+                    }
+                    if (mistAlpha > 0f) {
+                        drawRect(
+                            color = Color(0xFFF6F2E8).copy(alpha = mistAlpha),
+                            size = size
+                        )
+                    }
+                    if (state.settings.vintageHalationEnabled) {
+                        drawRect(
+                            brush = androidx.compose.ui.graphics.Brush.radialGradient(
+                                colors = listOf(Color(0xFFFF7A45).copy(alpha = 0.07f), Color.Transparent),
+                                center = Offset(size.width / 2f, size.height * 0.45f),
+                                radius = maxOf(size.width, size.height) * 0.65f
+                            ),
+                            size = size
+                        )
+                    }
+                }
+
                 // Real-time Viewfinder Vignette Overlay (toggleable in Settings)
                 if (state.settings.viewfinderVignetteEnabled) {
                     val vRadius = maxOf(size.width, size.height) * 0.72f
@@ -672,25 +716,38 @@ fun CameraScreen(
                         .padding(4.dp)
                 ) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
-                        val barWidth = size.width / state.histogramBins.size.coerceAtLeast(1)
+                        fun drawCurve(bins: List<Float>, fillColor: Color, strokeColor: Color) {
+                            if (bins.size < 2) return
+                            val stepX = size.width / (bins.size - 1).toFloat()
+                            val linePath = Path()
+                            val fillPath = Path()
+                            val firstY = size.height - bins[0].coerceIn(0f, 1f) * size.height
+                            linePath.moveTo(0f, firstY)
+                            fillPath.moveTo(0f, size.height)
+                            fillPath.lineTo(0f, firstY)
+                            for (i in 1 until bins.size) {
+                                val prevX = (i - 1) * stepX
+                                val prevY = size.height - bins[i - 1].coerceIn(0f, 1f) * size.height
+                                val curX = i * stepX
+                                val curY = size.height - bins[i].coerceIn(0f, 1f) * size.height
+                                val midX = (prevX + curX) * 0.5f
+                                linePath.quadraticTo(prevX, prevY, midX, (prevY + curY) * 0.5f)
+                                fillPath.quadraticTo(prevX, prevY, midX, (prevY + curY) * 0.5f)
+                            }
+                            val lastY = size.height - bins.last().coerceIn(0f, 1f) * size.height
+                            linePath.lineTo(size.width, lastY)
+                            fillPath.lineTo(size.width, lastY)
+                            fillPath.lineTo(size.width, size.height)
+                            fillPath.close()
+                            drawPath(fillPath, color = fillColor)
+                            drawPath(linePath, color = strokeColor, style = Stroke(width = 1.dp.toPx()))
+                        }
                         if (state.settings.rgbHistogramEnabled) {
-                            state.histogramRedBins.forEachIndexed { idx, value ->
-                                val barH = value.coerceIn(0f, 1f) * size.height
-                                drawRect(Color.Red.copy(alpha = 0.45f), Offset(idx * barWidth, size.height - barH), Size(barWidth, barH))
-                            }
-                            state.histogramGreenBins.forEachIndexed { idx, value ->
-                                val barH = value.coerceIn(0f, 1f) * size.height
-                                drawRect(Color.Green.copy(alpha = 0.45f), Offset(idx * barWidth, size.height - barH), Size(barWidth, barH))
-                            }
-                            state.histogramBlueBins.forEachIndexed { idx, value ->
-                                val barH = value.coerceIn(0f, 1f) * size.height
-                                drawRect(Color.Blue.copy(alpha = 0.45f), Offset(idx * barWidth, size.height - barH), Size(barWidth, barH))
-                            }
+                            drawCurve(state.histogramRedBins, Color.Red.copy(alpha = 0.25f), Color.Red.copy(alpha = 0.78f))
+                            drawCurve(state.histogramGreenBins, Color.Green.copy(alpha = 0.22f), Color.Green.copy(alpha = 0.78f))
+                            drawCurve(state.histogramBlueBins, Color.Cyan.copy(alpha = 0.25f), Color.Cyan.copy(alpha = 0.78f))
                         } else {
-                            state.histogramBins.forEachIndexed { idx, value ->
-                                val barH = value.coerceIn(0f, 1f) * size.height
-                                drawRect(LeicaWhite.copy(alpha = 0.8f), Offset(idx * barWidth, size.height - barH), Size(barWidth * 0.85f, barH))
-                            }
+                            drawCurve(state.histogramBins, LeicaWhite.copy(alpha = 0.28f), LeicaWhite.copy(alpha = 0.9f))
                         }
                     }
                 }
@@ -857,6 +914,21 @@ fun CameraScreen(
                             .background(Color.Black.copy(alpha = 0.68f))
                             .border(1.dp, if (state.settings.filmGrainEnabled) LeicaRed else LeicaBorder, RoundedCornerShape(4.dp))
                             .clickable { onToggleGrain() }
+                            .padding(horizontal = 6.dp, vertical = 3.dp)
+                    )
+                    Text(
+                        text = if (state.focusDistance >= 0.9f) "MACRO" else "macro",
+                        color = if (state.focusDistance >= 0.9f) LeicaBlack else LeicaGray,
+                        fontSize = 10.sp,
+                        fontWeight = if (state.focusDistance >= 0.9f) FontWeight.Bold else FontWeight.Normal,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(if (state.focusDistance >= 0.9f) LeicaAmber else Color.Black.copy(alpha = 0.68f))
+                            .border(1.dp, if (state.focusDistance >= 0.9f) LeicaAmber else LeicaBorder, RoundedCornerShape(4.dp))
+                            .clickable {
+                                if (state.settings.hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onFocusChanged(if (state.focusDistance >= 0.9f) 0.0f else 0.95f)
+                            }
                             .padding(horizontal = 6.dp, vertical = 3.dp)
                     )
                     Text(
@@ -1091,7 +1163,23 @@ fun CameraScreen(
                         .padding(if (state.isRecordingVideo) 18.dp else 5.dp)
                         .clip(if (state.isRecordingVideo) RoundedCornerShape(6.dp) else CircleShape)
                         .background(LeicaRed)
-                        .pointerInput(Unit) {
+                        .pointerInput(state.activeLook) {
+                    var dragTotal = 0f
+                    detectHorizontalDragGestures(
+                        onDragStart = { dragTotal = 0f },
+                        onHorizontalDrag = { _, dragAmount -> dragTotal += dragAmount },
+                        onDragEnd = {
+                            if (kotlin.math.abs(dragTotal) > 90f) {
+                                val looks = LeitzLookProfile.entries
+                                val cur = looks.indexOf(state.activeLook).coerceAtLeast(0)
+                                val next = if (dragTotal < 0f) (cur + 1) % looks.size else (cur - 1 + looks.size) % looks.size
+                                if (state.settings.hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onLookSelected(looks[next])
+                            }
+                        }
+                    )
+                }
+                .pointerInput(Unit) {
                     detectTapGestures(
                         onTap = { onShutterClick() },
                         onLongPress = { onBurstStart() },
