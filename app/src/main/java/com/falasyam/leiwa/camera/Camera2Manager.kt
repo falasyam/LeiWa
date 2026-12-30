@@ -1324,7 +1324,25 @@ class Camera2Manager(
         location: Location?,
         onSaved: (String) -> Unit
     ) {
-        val decoded = stackedBitmap ?: ColorGrading.decodeWithCorrectOrientation(bytes)
+        val rawDecoded = stackedBitmap ?: ColorGrading.decodeWithCorrectOrientation(bytes)
+        // Guarantee photo orientation matches physical device rotation (landscape vs portrait)
+        // even if a camera HAL ignores or delays JPEG_ORIENTATION.
+        val isHeldLandscape = deviceOrientationDegrees == 90 || deviceOrientationDegrees == 270
+        val decoded = if (isHeldLandscape && rawDecoded.height > rawDecoded.width) {
+            val angle = if (deviceOrientationDegrees == 90) 90f else -90f
+            val m = Matrix().apply { postRotate(angle) }
+            val rotated = Bitmap.createBitmap(rawDecoded, 0, 0, rawDecoded.width, rawDecoded.height, m, true)
+            if (rotated !== rawDecoded) rawDecoded.recycle()
+            rotated
+        } else if (!isHeldLandscape && rawDecoded.width > rawDecoded.height) {
+            val angle = if (deviceOrientationDegrees == 180) -90f else 90f
+            val m = Matrix().apply { postRotate(angle) }
+            val rotated = Bitmap.createBitmap(rawDecoded, 0, 0, rawDecoded.width, rawDecoded.height, m, true)
+            if (rotated !== rawDecoded) rawDecoded.recycle()
+            rotated
+        } else {
+            rawDecoded
+        }
         val straightened = if (autoStraightenEnabled) ColorGrading.straightenBitmap(decoded, horizonAngleDegrees) else decoded
         val oriented = if (perspectiveControlEnabled) ColorGrading.perspectiveCorrectBitmap(straightened, pitchAngleDegrees) else straightened
         val effectiveAperture = if (applyBokeh) aperture else lens.maxAperture

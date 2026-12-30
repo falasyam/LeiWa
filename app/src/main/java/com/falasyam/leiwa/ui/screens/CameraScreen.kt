@@ -619,12 +619,11 @@ fun CameraScreen(
                     } else {
                         state.settings.aspectRatio.ratio
                     }
-                    // Adapt portrait vs landscape framing to match physical device orientation
-                    val targetRatio = when {
-                        rawRatio == 1f -> 1f
-                        isDeviceLandscape -> maxOf(rawRatio, 1f / rawRatio)
-                        else -> minOf(rawRatio, 1f / rawRatio)
-                    }
+                    // Because MainActivity is locked to portrait coordinates (width < height),
+                    // the physical frame's long edge always lies along the Android vertical axis:
+                    // - Held upright (portrait)  -> 2:3 / 3:4 / 9:16 (tall to your eyes)
+                    // - Held sideways (landscape) -> 3:2 / 4:3 / 16:9 (wide to your eyes!)
+                    val targetRatio = if (rawRatio == 1f) 1f else minOf(rawRatio, 1f / rawRatio)
                     val viewRatio = size.width / size.height.coerceAtLeast(1f)
                     val maskColor = Color.Black.copy(alpha = 0.88f)
                     val borderColor = Color.White.copy(alpha = 0.24f)
