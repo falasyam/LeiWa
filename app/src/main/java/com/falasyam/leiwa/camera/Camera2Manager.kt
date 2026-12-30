@@ -1442,89 +1442,202 @@ class Camera2Manager(
     }
 
     /**
-     * Generates a restrained, natural optical bokeh layer using a downscaled 2-pass
-     * separable blur with subtle highlight weighting so lights bloom softly like a real lens
-     * without looking overly mushy or artificial.
+     * Generates a true optical bokeh layer with round luminous bokeh balls (Circle of Confusion discs):
+     * 1. Converts to linear light and smoothly melts the base background (no muddy fringes).
+     * 2. Expands bright specular lights (streetlights, neon, fairy lights) with HDR-like energy
+     *    and scatters them using a real 2D circular aperture disc kernel (plus subtle optical rim
+     *    & optional tangential cat's-eye deformation near frame corners).
      */
-    private fun createCreamyBokehBackground(source: Bitmap, blurFactor: Float): Bitmap {
+    private fun createCreamyBokehBackground(
+        source: Bitmap,
+        blurFactor: Float,
+        enableCatEye: Boolean = false
+    ): Bitmap {
         val w = source.width
         val h = source.height
-        val maxDim = 960f
+        val maxDim = 640f
         val downScale = (maxDim / maxOf(w, h).toFloat()).coerceAtMost(1.0f)
         val dw = (w * downScale).toInt().coerceAtLeast(32)
         val dh = (h * downScale).toInt().coerceAtLeast(32)
+        val n = dw * dh
 
         val work = Bitmap.createScaledBitmap(source, dw, dh, true)
-        val pixels = IntArray(dw * dh)
-        val tmp = IntArray(dw * dh)
+        val pixels = IntArray(n)
         work.getPixels(pixels, 0, dw, 0, 0, dw, dh)
 
-        // Realistic aperture-mapped blur radius (f/0.95 ≈ 10px, f/2.0 ≈ 5px, f/4.0 ≈ 2px on 960px)
-        val radius = (1 + (blurFactor * blurFactor * 9f).toInt()).coerceIn(1, 10)
-        val passes = if (blurFactor > 0.5f) 2 else 1
+        // Fast sRGB -> linear LUT (gamma 2.2)
+        val toLin = FloatArray(256) { i -> Math.pow((i / 255.0), 2.2).toFloat() }
+        val rLin = FloatArray(n)
+        val gLin = FloatArray(n)
+        val bLin = FloatArray(n)
+        val lumaSrgb = FloatArray(n)
+
+        for (i in 0 until n) {
+            val p = pixels[i]
+            val r = (p shr 16) and 0xFF
+            val g = (p shr 8) and 0xFF
+            val b = p and 0xFF
+            rLin[i] = toLin[r]
+            gLin[i] = toLin[g]
+            bLin[i] = toLin[b]
+            lumaSrgb[i] = (0.299f * r + 0.587f * g + 0.114f * b) / 255f
+        }
+
+        // Base creamy background: fast separable box blur in linear light
+        val baseRadius = (2 + (blurFactor * blurFactor * 9f).toInt()).coerceIn(2, 11)
+        val rTmp = FloatArray(n)
+        val gTmp = FloatArray(n)
+        val bTmp = FloatArray(n)
+        val rBase = rLin.copyOf()
+        val gBase = gLin.copyOf()
+        val bBase = bLin.copyOf()
+        val passes = if (blurFactor > 0.45f) 2 else 1
 
         repeat(passes) {
-            // Horizontal pass
             for (y in 0 until dh) {
-                val rowOff = y * dw
+                val off = y * dw
+                var rs = 0f; var gs = 0f; var bs = 0f; var cnt = 0
+                val initEnd = baseRadius.coerceAtMost(dw - 1)
+                for (x in 0..initEnd) { rs += rBase[off + x]; gs += gBase[off + x]; bs += bBase[off + x]; cnt++ }
                 for (x in 0 until dw) {
-                    var rSum = 0f
-                    var gSum = 0f
-                    var bSum = 0f
-                    var wSum = 0f
-                    val x0 = (x - radius).coerceAtLeast(0)
-                    val x1 = (x + radius).coerceAtMost(dw - 1)
-                    var xx = x0
-                    while (xx <= x1) {
-                        val p = pixels[rowOff + xx]
-                        val r = (p shr 16) and 0xFF
-                        val g = (p shr 8) and 0xFF
-                        val b = p and 0xFF
-                        val luma = (0.299f * r + 0.587f * g + 0.114f * b) / 255f
-                        val wt = 1f + luma * luma * luma * 1.35f
-                        rSum += r * wt
-                        gSum += g * wt
-                        bSum += b * wt
-                        wSum += wt
-                        xx++
-                    }
-                    tmp[rowOff + x] = Color.rgb(
-                        (rSum / wSum).toInt().coerceIn(0, 255),
-                        (gSum / wSum).toInt().coerceIn(0, 255),
-                        (bSum / wSum).toInt().coerceIn(0, 255)
-                    )
+                    val idx = off + x
+                    rTmp[idx] = rs / cnt; gTmp[idx] = gs / cnt; bTmp[idx] = bs / cnt
+                    val addX = x + baseRadius + 1
+                    if (addX < dw) { rs += rBase[off + addX]; gs += gBase[off + addX]; bs += bBase[off + addX]; cnt++ }
+                    val remX = x - baseRadius
+                    if (remX >= 0) { rs -= rBase[off + remX]; gs -= gBase[off + remX]; bs -= bBase[off + remX]; cnt-- }
                 }
             }
-            // Vertical pass
-            for (y in 0 until dh) {
-                val y0 = (y - radius).coerceAtLeast(0)
-                val y1 = (y + radius).coerceAtMost(dh - 1)
-                for (x in 0 until dw) {
-                    var rSum = 0f
-                    var gSum = 0f
-                    var bSum = 0f
-                    var wSum = 0f
-                    var yy = y0
-                    while (yy <= y1) {
-                        val p = tmp[yy * dw + x]
-                        val r = (p shr 16) and 0xFF
-                        val g = (p shr 8) and 0xFF
-                        val b = p and 0xFF
-                        val luma = (0.299f * r + 0.587f * g + 0.114f * b) / 255f
-                        val wt = 1f + luma * luma * luma * 1.35f
-                        rSum += r * wt
-                        gSum += g * wt
-                        bSum += b * wt
-                        wSum += wt
-                        yy++
+            for (x in 0 until dw) {
+                var rs = 0f; var gs = 0f; var bs = 0f; var cnt = 0
+                val initEnd = baseRadius.coerceAtMost(dh - 1)
+                for (y in 0..initEnd) {
+                    val idx = y * dw + x
+                    rs += rTmp[idx]; gs += gTmp[idx]; bs += bTmp[idx]; cnt++
+                }
+                for (y in 0 until dh) {
+                    val idx = y * dw + x
+                    rBase[idx] = rs / cnt; gBase[idx] = gs / cnt; bBase[idx] = bs / cnt
+                    val addY = y + baseRadius + 1
+                    if (addY < dh) {
+                        val ai = addY * dw + x
+                        rs += rTmp[ai]; gs += gTmp[ai]; bs += bTmp[ai]; cnt++
                     }
-                    pixels[y * dw + x] = Color.rgb(
-                        (rSum / wSum).toInt().coerceIn(0, 255),
-                        (gSum / wSum).toInt().coerceIn(0, 255),
-                        (bSum / wSum).toInt().coerceIn(0, 255)
-                    )
+                    val remY = y - baseRadius
+                    if (remY >= 0) {
+                        val ri = remY * dw + x
+                        rs -= rTmp[ri]; gs -= gTmp[ri]; bs -= bTmp[ri]; cnt--
+                    }
                 }
             }
+        }
+
+        // True 2D circular bokeh ball scatter for bright highlights / point lights
+        val discRadius = (3 + (blurFactor * blurFactor * 11f).toInt()).coerceIn(3, 14)
+        val rDisc = rBase.copyOf()
+        val gDisc = gBase.copyOf()
+        val bDisc = bBase.copyOf()
+
+        // Precompute circular aperture kernel offsets & anti-aliased edge + subtle rim weights
+        val kDx = ArrayList<Int>()
+        val kDy = ArrayList<Int>()
+        val kW = ArrayList<Float>()
+        val invR = 1f / discRadius.toFloat()
+        var kernelWeightSum = 0f
+        for (dy in -discRadius..discRadius) {
+            for (dx in -discRadius..discRadius) {
+                val dist = kotlin.math.sqrt((dx * dx + dy * dy).toFloat())
+                if (dist <= discRadius + 0.5f) {
+                    val nd = dist * invR
+                    val edgeAA = ((discRadius + 0.5f - dist) / 1.0f).coerceIn(0f, 1f)
+                    // Subtle optical spherical-aberration rim ring (soap-bubble hint)
+                    val rim = if (nd in 0.78f..0.99f) 1.18f else 0.96f
+                    val wt = edgeAA * rim
+                    kDx.add(dx)
+                    kDy.add(dy)
+                    kW.add(wt)
+                    kernelWeightSum += wt
+                }
+            }
+        }
+        val normScale = if (kernelWeightSum > 0f) 1f / kernelWeightSum else 1f
+        val kCount = kDx.size
+        val cx = dw * 0.5f
+        val cy = dh * 0.5f
+        val maxRad = kotlin.math.sqrt(cx * cx + cy * cy).coerceAtLeast(1f)
+        val threshold = 0.68f
+        val invRange = 1f / (1f - threshold)
+        // Step by 2 when disc is large for crisp speed while keeping continuous glowing balls
+        val stride = if (discRadius >= 9) 2 else 1
+        val energyCompensation = (stride * stride).toFloat()
+
+        var y = 0
+        while (y < dh) {
+            val rowOff = y * dw
+            var x = 0
+            while (x < dw) {
+                val i = rowOff + x
+                val luma = lumaSrgb[i]
+                if (luma > threshold) {
+                    val excess = ((luma - threshold) * invRange).coerceIn(0f, 1f)
+                    // HDR-like highlight boost so small bulbs expand into luminous orbs
+                    val boost = excess * excess * 4.2f * energyCompensation * normScale
+                    val er = rLin[i] * boost
+                    val eg = gLin[i] * boost
+                    val eb = bLin[i] * boost
+
+                    if (enableCatEye) {
+                        val rx = x - cx
+                        val ry = y - cy
+                        val rNorm = (kotlin.math.sqrt(rx * rx + ry * ry) / maxRad).coerceIn(0f, 1f)
+                        val squash = 1f - rNorm * rNorm * 0.42f
+                        val invLen = 1f / kotlin.math.sqrt(rx * rx + ry * ry).coerceAtLeast(1f)
+                        val ux = rx * invLen
+                        val uy = ry * invLen
+                        for (k in 0 until kCount) {
+                            val ox = kDx[k].toFloat()
+                            val oy = kDy[k].toFloat()
+                            // Compress radially (cat's-eye) while keeping tangential axis round
+                            val radialProj = ox * ux + oy * uy
+                            val sx = x + (ox - ux * radialProj * (1f - squash)).toInt()
+                            val sy = y + (oy - uy * radialProj * (1f - squash)).toInt()
+                            if (sx in 0 until dw && sy in 0 until dh) {
+                                val di = sy * dw + sx
+                                val wt = kW[k]
+                                rDisc[di] += er * wt
+                                gDisc[di] += eg * wt
+                                bDisc[di] += eb * wt
+                            }
+                        }
+                    } else {
+                        for (k in 0 until kCount) {
+                            val sx = x + kDx[k]
+                            val sy = y + kDy[k]
+                            if (sx in 0 until dw && sy in 0 until dh) {
+                                val di = sy * dw + sx
+                                val wt = kW[k]
+                                rDisc[di] += er * wt
+                                gDisc[di] += eg * wt
+                                bDisc[di] += eb * wt
+                            }
+                        }
+                    }
+                }
+                x += stride
+            }
+            y += stride
+        }
+
+        // Gentle filmic highlight roll-off & linear -> sRGB output
+        val invGamma = 1.0 / 2.2
+        for (i in 0 until n) {
+            val rv = rDisc[i] / (1f + rDisc[i] * 0.24f)
+            val gv = gDisc[i] / (1f + gDisc[i] * 0.24f)
+            val bv = bDisc[i] / (1f + bDisc[i] * 0.24f)
+            val r = (Math.pow(rv.coerceIn(0f, 1f).toDouble(), invGamma) * 255.0).toInt().coerceIn(0, 255)
+            val g = (Math.pow(gv.coerceIn(0f, 1f).toDouble(), invGamma) * 255.0).toInt().coerceIn(0, 255)
+            val b = (Math.pow(bv.coerceIn(0f, 1f).toDouble(), invGamma) * 255.0).toInt().coerceIn(0, 255)
+            pixels[i] = Color.rgb(r, g, b)
         }
 
         work.setPixels(pixels, 0, dw, 0, 0, dw, dh)
@@ -1734,9 +1847,9 @@ class Camera2Manager(
                     try {
                         val depthMap = depthEstimator.estimateDepth(source)
                         if (depthMap != null) {
-                            val lightBlur = createCreamyBokehBackground(source, (blurFactor * 0.38f).coerceIn(0.08f, 1.0f))
-                            val medBlur = createCreamyBokehBackground(source, (blurFactor * 0.72f).coerceIn(0.12f, 1.0f))
-                            val strongBase = createCreamyBokehBackground(source, blurFactor)
+                            val lightBlur = createCreamyBokehBackground(source, (blurFactor * 0.38f).coerceIn(0.08f, 1.0f), enableCatEye = swirlyBokeh)
+                            val medBlur = createCreamyBokehBackground(source, (blurFactor * 0.72f).coerceIn(0.12f, 1.0f), enableCatEye = swirlyBokeh)
+                            val strongBase = createCreamyBokehBackground(source, blurFactor, enableCatEye = swirlyBokeh)
                             val strongBlur = if (swirlyBokeh) {
                                 applyOpticalSwirl(strongBase, strength = 0.55f + blurFactor * 0.35f)
                             } else strongBase
@@ -1760,7 +1873,7 @@ class Camera2Manager(
                         } else if (subjectMask == null) {
                             onComplete(applyRadialBokehFallback(source, aperture, swirlyBokeh))
                         } else {
-                            val creamyBg = createCreamyBokehBackground(source, blurFactor)
+                            val creamyBg = createCreamyBokehBackground(source, blurFactor, enableCatEye = swirlyBokeh)
                             val blurred = if (swirlyBokeh) {
                                 applyOpticalSwirl(creamyBg, strength = 0.55f + blurFactor * 0.35f)
                             } else creamyBg
