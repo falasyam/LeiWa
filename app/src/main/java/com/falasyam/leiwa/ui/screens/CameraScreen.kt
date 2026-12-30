@@ -125,6 +125,7 @@ fun CameraScreen(
                         CameraMode.LEITZ_LOOK -> "LEITZ LOOKS"
                         CameraMode.POTRET -> "POTRET"
                         CameraMode.MALAM -> "MALAM (1/4s)"
+                        CameraMode.PANORAMA -> "PANORAMA"
                         CameraMode.FOTO -> "LEICA M"
                     },
                     color = if (state.isRecordingVideo) LeicaRed else LeicaWhite,
