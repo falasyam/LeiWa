@@ -1325,8 +1325,9 @@ class Camera2Manager(
     }
 
     /**
-     * Generates a creamy optical bokeh layer using a fast downscaled 2-pass separable
-     * blur with highlight-boosted weighting so bright lights bloom like real lens bokeh.
+     * Generates a restrained, natural optical bokeh layer using a downscaled 2-pass
+     * separable blur with subtle highlight weighting so lights bloom softly like a real lens
+     * without looking overly mushy or artificial.
      */
     private fun createCreamyBokehBackground(source: Bitmap, blurFactor: Float): Bitmap {
         val w = source.width
@@ -1341,10 +1342,11 @@ class Camera2Manager(
         val tmp = IntArray(dw * dh)
         work.getPixels(pixels, 0, dw, 0, 0, dw, dh)
 
-        val radius = (3 + (blurFactor * 16f).toInt()).coerceIn(3, 20)
+        // Realistic aperture-mapped blur radius (f/0.95 ≈ 10px, f/2.0 ≈ 5px, f/4.0 ≈ 2px on 960px)
+        val radius = (1 + (blurFactor * blurFactor * 9f).toInt()).coerceIn(1, 10)
+        val passes = if (blurFactor > 0.5f) 2 else 1
 
-        // Two passes of separable blur with highlight weighting approximate a smooth optical disc
-        repeat(2) {
+        repeat(passes) {
             // Horizontal pass
             for (y in 0 until dh) {
                 val rowOff = y * dw
@@ -1362,12 +1364,12 @@ class Camera2Manager(
                         val g = (p shr 8) and 0xFF
                         val b = p and 0xFF
                         val luma = (0.299f * r + 0.587f * g + 0.114f * b) / 255f
-                        val wt = 1f + luma * luma * luma * 2.2f
+                        val wt = 1f + luma * luma * luma * 1.35f
                         rSum += r * wt
                         gSum += g * wt
                         bSum += b * wt
                         wSum += wt
-                        xx += 2
+                        xx++
                     }
                     tmp[rowOff + x] = Color.rgb(
                         (rSum / wSum).toInt().coerceIn(0, 255),
@@ -1392,12 +1394,12 @@ class Camera2Manager(
                         val g = (p shr 8) and 0xFF
                         val b = p and 0xFF
                         val luma = (0.299f * r + 0.587f * g + 0.114f * b) / 255f
-                        val wt = 1f + luma * luma * luma * 2.2f
+                        val wt = 1f + luma * luma * luma * 1.35f
                         rSum += r * wt
                         gSum += g * wt
                         bSum += b * wt
                         wSum += wt
-                        yy += 2
+                        yy++
                     }
                     pixels[y * dw + x] = Color.rgb(
                         (rSum / wSum).toInt().coerceIn(0, 255),
@@ -1415,11 +1417,11 @@ class Camera2Manager(
     }
 
     /**
-     * Authentic vintage Petzval / Helios 44-2 tangential swirl blur.
-     * Samples along circular arcs centered on the optical axis with quadratic
-     * edge falloff and highlight bloom weighting so specular dots swirl into arcs.
+     * Subtle, realistic Petzval / Helios 44-2 tangential swirl.
+     * Keeps the center frame crisp and gently stretches out-of-focus edge highlights
+     * along circular arcs without exaggerating or warping the whole image.
      */
-    private fun applyOpticalSwirl(source: Bitmap, strength: Float = 0.85f): Bitmap {
+    private fun applyOpticalSwirl(source: Bitmap, strength: Float = 0.65f): Bitmap {
         val w = source.width
         val h = source.height
         val maxDim = 720f
@@ -1435,9 +1437,9 @@ class Camera2Manager(
         val cx = dw * 0.5f
         val cy = dh * 0.5f
         val maxR = kotlin.math.sqrt(cx * cx + cy * cy).coerceAtLeast(1f)
-        val innerR = 0.20f
-        val maxAngleRad = 0.14f * strength.coerceIn(0.2f, 1.5f)
-        val taps = 11
+        val innerR = 0.34f
+        val maxAngleRad = 0.052f * strength.coerceIn(0.2f, 1.2f)
+        val taps = 9
         val halfTaps = taps / 2
 
         for (y in 0 until dh) {
@@ -1471,7 +1473,7 @@ class Camera2Manager(
                     val pg = (p shr 8) and 0xFF
                     val pb = p and 0xFF
                     val luma = (0.299f * pr + 0.587f * pg + 0.114f * pb) / 255f
-                    val wt = 1f + luma * luma * 1.8f
+                    val wt = 1f + luma * luma * 1.4f
                     rSum += pr * wt
                     gSum += pg * wt
                     bSum += pb * wt
@@ -1489,6 +1491,43 @@ class Camera2Manager(
         val upscaled = Bitmap.createScaledBitmap(work, w, h, true)
         if (upscaled !== work) work.recycle()
         return upscaled
+    }
+
+    private fun smoothConfidenceMask(rawMask: java.nio.FloatBuffer, w: Int, h: Int): FloatArray {
+        val raw = FloatArray(w * h) { rawMask.get(it).coerceIn(0f, 1f) }
+        val tmp = FloatArray(w * h)
+        val out = FloatArray(w * h)
+        val r = 2
+        // Horizontal 5-tap smoothing removes jagged pixel edges around hair & shoulders
+        for (y in 0 until h) {
+            val row = y * w
+            for (x in 0 until w) {
+                var sum = 0f
+                var cnt = 0
+                val x0 = (x - r).coerceAtLeast(0)
+                val x1 = (x + r).coerceAtMost(w - 1)
+                for (xx in x0..x1) {
+                    sum += raw[row + xx]
+                    cnt++
+                }
+                tmp[row + x] = sum / cnt
+            }
+        }
+        // Vertical 5-tap smoothing
+        for (y in 0 until h) {
+            val y0 = (y - r).coerceAtLeast(0)
+            val y1 = (y + r).coerceAtMost(h - 1)
+            for (x in 0 until w) {
+                var sum = 0f
+                var cnt = 0
+                for (yy in y0..y1) {
+                    sum += tmp[yy * w + x]
+                    cnt++
+                }
+                out[y * w + x] = sum / cnt
+            }
+        }
+        return out
     }
 
     private fun applySwirlyEdgeOverlay(source: Bitmap): Bitmap {
@@ -1547,10 +1586,10 @@ class Camera2Manager(
                     return@addOnSuccessListener
                 }
 
-                val blurFactor = ((8.0f - aperture) / 7.05f).coerceIn(0.12f, 1.0f)
+                val blurFactor = ((8.0f - aperture) / 7.05f).coerceIn(0.08f, 1.0f)
                 val creamyBg = createCreamyBokehBackground(source, blurFactor)
                 val blurred = if (swirlyBokeh) {
-                    applyOpticalSwirl(creamyBg, strength = 0.75f + blurFactor * 0.45f)
+                    applyOpticalSwirl(creamyBg, strength = 0.55f + blurFactor * 0.35f)
                 } else {
                     creamyBg
                 }
@@ -1558,6 +1597,7 @@ class Camera2Manager(
 
                 val w = source.width
                 val h = source.height
+                val smoothMask = smoothConfidenceMask(mask, w, h)
                 val srcPixels = IntArray(w * h)
                 val blurPixels = IntArray(w * h)
                 source.getPixels(srcPixels, 0, w, 0, 0, w, h)
@@ -1565,14 +1605,14 @@ class Camera2Manager(
                 val outPixels = IntArray(w * h)
 
                 for (i in 0 until w * h) {
-                    val conf = mask.get(i).coerceIn(0f, 1f)
-                    if (conf > 0.72f) {
+                    val conf = smoothMask[i]
+                    if (conf > 0.78f) {
                         outPixels[i] = srcPixels[i]
-                    } else if (conf < 0.18f) {
+                    } else if (conf < 0.28f) {
                         outPixels[i] = blurPixels[i]
                     } else {
-                        val lin = (conf - 0.18f) / 0.54f
-                        val t = lin * lin * (3f - 2f * lin) // smoothstep edge feathering
+                        val lin = (conf - 0.28f) / 0.50f
+                        val t = lin * lin * (3f - 2f * lin)
                         val sR = (srcPixels[i] shr 16) and 0xFF
                         val sG = (srcPixels[i] shr 8) and 0xFF
                         val sB = srcPixels[i] and 0xFF

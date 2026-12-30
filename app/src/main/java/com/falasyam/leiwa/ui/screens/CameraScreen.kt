@@ -102,7 +102,8 @@ fun CameraScreen(
     onMonochromFilterChange: (MonochromOpticalFilter) -> Unit = {},
     onShareRecipe: (CameraRecipe) -> Unit = {},
     onLookIntensityChange: (Float) -> Unit = {},
-    shutterBlink: Boolean = false
+    shutterBlink: Boolean = false,
+    liveBokehPreview: Bitmap? = null
 ) {
     val haptics = LocalHapticFeedback.current
     var managingRecipe by remember { mutableStateOf<CameraRecipe?>(null) }
@@ -323,6 +324,18 @@ fun CameraScreen(
                     }
                 }
             )
+
+            // Live Portrait Bokeh Preview Overlay (real-time soft outer blur, crisp center subject)
+            if (state.currentMode == CameraMode.POTRET && state.settings.bokehSimulation && !state.settings.leicaMdModeEnabled && liveBokehPreview != null) {
+                val strengthAlpha = ((8.0f - state.portraitAperture) / 7.05f).coerceIn(0.15f, 0.88f)
+                Image(
+                    bitmap = liveBokehPreview.asImageBitmap(),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    alpha = strengthAlpha,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
 
             // Overlays: Framelines, Dynamic Horizon Level, Focus Peaking, Zebra Pattern
             Canvas(modifier = Modifier.fillMaxSize()) {

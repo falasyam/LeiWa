@@ -93,6 +93,7 @@ class MainActivity : ComponentActivity() {
                 }
                 var latestThumbnail by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
                 var shutterBlink by remember { mutableStateOf(false) }
+                var liveBokehPreview by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
                 val panoramaFrames = remember { mutableStateListOf<android.graphics.Bitmap>() }
 
                 fun triggerPhotoCapture(
@@ -226,6 +227,65 @@ class MainActivity : ComponentActivity() {
 
                 LaunchedEffect(Unit) {
                     horizonSensor.start()
+                }
+
+                // Live Portrait Bokeh Preview loop (lightweight downscaled edge-blurred frame)
+                LaunchedEffect(
+                    currentScreen,
+                    uiState.currentMode,
+                    uiState.settings.bokehSimulation,
+                    uiState.portraitAperture
+                ) {
+                    if (currentScreen != "camera" || uiState.currentMode != CameraMode.POTRET || !uiState.settings.bokehSimulation) {
+                        liveBokehPreview = null
+                        return@LaunchedEffect
+                    }
+                    while (currentScreen == "camera" && uiState.currentMode == CameraMode.POTRET && uiState.settings.bokehSimulation) {
+                        val tv = activeTextureView
+                        val ap = uiState.portraitAperture
+                        if (tv != null && tv.isAvailable) {
+                            val raw = tv.getBitmap(220, 290)
+                            if (raw != null) {
+                                val overlay = withContext(Dispatchers.Default) {
+                                    val blurFactor = ((8.0f - ap) / 7.05f).coerceIn(0.10f, 1.0f)
+                                    val tinyScale = (1f - blurFactor * 0.72f).coerceIn(0.18f, 0.75f)
+                                    val small = android.graphics.Bitmap.createScaledBitmap(
+                                        raw,
+                                        (raw.width * tinyScale).toInt().coerceAtLeast(16),
+                                        (raw.height * tinyScale).toInt().coerceAtLeast(16),
+                                        true
+                                    )
+                                    val blurred = android.graphics.Bitmap.createScaledBitmap(small, raw.width, raw.height, true)
+                                    small.recycle()
+                                    raw.recycle()
+
+                                    // Keep center subject window transparent so live 30fps preview shows sharp subject
+                                    val out = android.graphics.Bitmap.createBitmap(blurred.width, blurred.height, android.graphics.Bitmap.Config.ARGB_8888)
+                                    val canvas = android.graphics.Canvas(out)
+                                    canvas.drawBitmap(blurred, 0f, 0f, null)
+                                    blurred.recycle()
+
+                                    val cx = out.width / 2f
+                                    val cy = out.height * 0.48f
+                                    val rx = out.width * 0.36f
+                                    val ry = out.height * 0.40f
+                                    val clearPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                                        shader = android.graphics.RadialGradient(
+                                            cx, cy, maxOf(rx, ry),
+                                            intArrayOf(android.graphics.Color.BLACK, android.graphics.Color.BLACK, android.graphics.Color.TRANSPARENT),
+                                            floatArrayOf(0f, 0.42f, 1f),
+                                            android.graphics.Shader.TileMode.CLAMP
+                                        )
+                                        xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.DST_OUT)
+                                    }
+                                    canvas.drawOval(cx - rx, cy - ry, cx + rx, cy + ry, clearPaint)
+                                    out
+                                }
+                                liveBokehPreview = overlay
+                            }
+                        }
+                        delay(150L)
+                    }
                 }
 
                 // Live Frame Analysis loop (Histogram, Focus Peaking, Zebra)
@@ -645,6 +705,7 @@ class MainActivity : ComponentActivity() {
                             coroutineScope.launch { settingsRepo.saveSettings(updated) }
                         },
                         shutterBlink = shutterBlink,
+                        liveBokehPreview = liveBokehPreview,
                         onAspectRatioChange = { ratio ->
                             val updated = uiState.settings.copy(aspectRatio = ratio)
                             uiState = uiState.copy(settings = updated)
