@@ -37,6 +37,7 @@ import com.falasyam.leiwa.camera.audio.AudioGainRecorder
 import com.falasyam.leiwa.camera.audio.VideoAudioMuxer
 import com.falasyam.leiwa.camera.depth.DepthBokehRenderer
 import com.falasyam.leiwa.camera.depth.DepthEstimator
+import com.falasyam.leiwa.camera.depth.GpuBokehRenderer
 import com.falasyam.leiwa.model.*
 import java.io.File
 import java.text.SimpleDateFormat
@@ -1861,7 +1862,23 @@ class Camera2Manager(
                 val runner: () -> Unit = {
                     try {
                         val depthMap = depthEstimator.estimateDepth(source)
-                        if (depthMap != null) {
+                        // Fast, high-res GPU Path: EGL14 offscreen 64-tap Golden-Angle disc bokeh shader
+                        val gpuOut = if (depthMap != null || subjectMask != null) {
+                            GpuBokehRenderer.render(
+                                context = context,
+                                source = source,
+                                depthMap = depthMap,
+                                subjectMask = subjectMask,
+                                subjectMaskW = mw,
+                                subjectMaskH = mh,
+                                blurFactor = blurFactor,
+                                signature = signature,
+                                swirlyBokeh = swirlyBokeh
+                            )
+                        } else null
+                        if (gpuOut != null) {
+                            onComplete(gpuOut)
+                        } else if (depthMap != null) {
                             val lightBlur = createCreamyBokehBackground(source, (blurFactor * 0.38f).coerceIn(0.08f, 1.0f), enableCatEye = swirlyBokeh, fgMask = subjectMask, fgMaskW = mw, fgMaskH = mh)
                             val medBlur = createCreamyBokehBackground(source, (blurFactor * 0.72f).coerceIn(0.12f, 1.0f), enableCatEye = swirlyBokeh, fgMask = subjectMask, fgMaskW = mw, fgMaskH = mh)
                             val strongBase = createCreamyBokehBackground(source, blurFactor, enableCatEye = swirlyBokeh, fgMask = subjectMask, fgMaskW = mw, fgMaskH = mh)
