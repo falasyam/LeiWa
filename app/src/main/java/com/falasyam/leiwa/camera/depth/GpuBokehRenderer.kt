@@ -31,7 +31,7 @@ object GpuBokehRenderer {
         attribute vec2 aTexCoord;
         varying vec2 vTexCoord;
         void main() {
-            vTexCoord = vec2(aTexCoord.x, 1.0 - aTexCoord.y);
+            vTexCoord = aTexCoord;
             gl_Position = vec4(aPosition, 0.0, 1.0);
         }
     """
