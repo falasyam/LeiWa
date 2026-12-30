@@ -1018,6 +1018,9 @@ class Camera2Manager(
         vintageHalationEnabled: Boolean = false,
         vintageSwirlyBokehEnabled: Boolean = false,
         lensDistortionCorrection: Boolean = true,
+        monochromFilter: MonochromOpticalFilter = MonochromOpticalFilter.ORANGE,
+        autoStraightenEnabled: Boolean = false,
+        horizonAngleDegrees: Float = 0f,
         shutterSoundEnabled: Boolean,
         geotaggingEnabled: Boolean,
         onSaved: (String) -> Unit
@@ -1058,6 +1061,9 @@ class Camera2Manager(
                 toneCurveEnabled = toneCurveEnabled,
                 vintageHalationEnabled = vintageHalationEnabled,
                 vintageSwirlyBokehEnabled = vintageSwirlyBokehEnabled,
+                monochromFilter = monochromFilter,
+                autoStraightenEnabled = autoStraightenEnabled,
+                horizonAngleDegrees = horizonAngleDegrees,
                 location = location,
                 onSaved = onSaved
             )
@@ -1217,19 +1223,24 @@ class Camera2Manager(
         toneCurveEnabled: Boolean = true,
         vintageHalationEnabled: Boolean = false,
         vintageSwirlyBokehEnabled: Boolean = false,
+        monochromFilter: MonochromOpticalFilter = MonochromOpticalFilter.ORANGE,
+        autoStraightenEnabled: Boolean = false,
+        horizonAngleDegrees: Float = 0f,
         location: Location?,
         onSaved: (String) -> Unit
     ) {
-        val original = ColorGrading.decodeWithCorrectOrientation(bytes)
+        val decoded = ColorGrading.decodeWithCorrectOrientation(bytes)
+        val oriented = if (autoStraightenEnabled) ColorGrading.straightenBitmap(decoded, horizonAngleDegrees) else decoded
         val graded = ColorGrading.applyLeitzLookWithOptionalLut(
             context,
-            ColorGrading.cropToAspectRatio(original, aspectRatio.ratio),
+            ColorGrading.cropToAspectRatio(oriented, aspectRatio.ratio),
             look,
             customLutUri,
             classicVignette,
             filmGrainEnabled,
             applyToneCurve = toneCurveEnabled,
-            applyHalation = vintageHalationEnabled
+            applyHalation = vintageHalationEnabled,
+            monochromFilter = monochromFilter
         )
 
         val applyWatermark: (Bitmap, Float) -> Bitmap = { bmp, ap ->

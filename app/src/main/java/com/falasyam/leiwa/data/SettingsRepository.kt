@@ -53,6 +53,8 @@ class SettingsRepository(private val context: Context) {
         val VINTAGE_HALATION = booleanPreferencesKey("vintage_halation")
         val VINTAGE_SWIRLY = booleanPreferencesKey("vintage_swirly")
         val LEICA_SHUTTER_SOUND = stringPreferencesKey("leica_shutter_sound")
+        val MONOCHROM_FILTER = stringPreferencesKey("monochrom_filter")
+        val AUTO_STRAIGHTEN = booleanPreferencesKey("auto_straighten_enabled")
         val WATERMARK_FRAME_COLOR = stringPreferencesKey("watermark_frame_color")
         val WATERMARK_POSITION = stringPreferencesKey("watermark_position")
         val WATERMARK_FONT_STYLE = stringPreferencesKey("watermark_font_style")
@@ -105,6 +107,8 @@ class SettingsRepository(private val context: Context) {
             vintageHalationEnabled = prefs[Keys.VINTAGE_HALATION] ?: false,
             vintageSwirlyBokehEnabled = prefs[Keys.VINTAGE_SWIRLY] ?: false,
             leicaShutterSoundType = prefs[Keys.LEICA_SHUTTER_SOUND]?.let { n -> LeicaShutterSoundType.entries.find { it.name == n } } ?: LeicaShutterSoundType.M6_CLASSIC,
+            monochromFilter = prefs[Keys.MONOCHROM_FILTER]?.let { n -> MonochromOpticalFilter.entries.find { it.name == n } } ?: MonochromOpticalFilter.ORANGE,
+            autoStraightenEnabled = prefs[Keys.AUTO_STRAIGHTEN] ?: false,
             watermarkFrameColor = prefs[Keys.WATERMARK_FRAME_COLOR]?.let { n -> WatermarkFrameColor.entries.find { it.name == n } } ?: WatermarkFrameColor.WHITE,
             watermarkPosition = prefs[Keys.WATERMARK_POSITION]?.let { n -> WatermarkPosition.entries.find { it.name == n } } ?: WatermarkPosition.BOTTOM,
             watermarkFontStyle = prefs[Keys.WATERMARK_FONT_STYLE]?.let { n -> WatermarkFontStyle.entries.find { it.name == n } } ?: WatermarkFontStyle.CLASSIC_SERIF,
@@ -283,6 +287,8 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.VINTAGE_HALATION] = s.vintageHalationEnabled
             prefs[Keys.VINTAGE_SWIRLY] = s.vintageSwirlyBokehEnabled
             prefs[Keys.LEICA_SHUTTER_SOUND] = s.leicaShutterSoundType.name
+            prefs[Keys.MONOCHROM_FILTER] = s.monochromFilter.name
+            prefs[Keys.AUTO_STRAIGHTEN] = s.autoStraightenEnabled
             prefs[Keys.WATERMARK_FRAME_COLOR] = s.watermarkFrameColor.name
             prefs[Keys.WATERMARK_POSITION] = s.watermarkPosition.name
             prefs[Keys.WATERMARK_FONT_STYLE] = s.watermarkFontStyle.name

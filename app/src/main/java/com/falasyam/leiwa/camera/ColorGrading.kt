@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.*
 import androidx.exifinterface.media.ExifInterface
 import com.falasyam.leiwa.model.LeitzLookProfile
+import com.falasyam.leiwa.model.MonochromOpticalFilter
 import com.falasyam.leiwa.model.WatermarkFontStyle
 import com.falasyam.leiwa.model.WatermarkFrameColor
 import com.falasyam.leiwa.model.WatermarkPosition
@@ -12,7 +13,16 @@ import java.io.ByteArrayInputStream
 import kotlin.random.Random
 
 object ColorGrading {
-    fun buildColorMatrix(look: LeitzLookProfile): ColorMatrix {
+    fun buildColorMatrix(
+        look: LeitzLookProfile,
+        monochromFilter: MonochromOpticalFilter = MonochromOpticalFilter.ORANGE
+    ): ColorMatrix {
+        val (bwR, bwG, bwB) = when (monochromFilter) {
+            MonochromOpticalFilter.NONE -> Triple(0.30f, 0.59f, 0.11f)
+            MonochromOpticalFilter.YELLOW -> Triple(0.40f, 0.50f, 0.10f)
+            MonochromOpticalFilter.ORANGE -> Triple(0.48f, 0.42f, 0.10f)
+            MonochromOpticalFilter.RED -> Triple(0.66f, 0.28f, 0.06f)
+        }
         val cm = when (look) {
             LeitzLookProfile.AUTHENTIC -> {
                 // Signature Leica Authentic: rich deep blacks, warm-neutral skin, slight cool shadows
@@ -45,12 +55,12 @@ object ColorGrading {
                 }
             }
             LeitzLookProfile.MONOCHROM -> {
-                // Leica M Monochrom with Orange optical filter weighting (darker skies, luminous skin)
+                // Leica M Monochrom with selectable optical filter weighting
                 ColorMatrix(
                     floatArrayOf(
-                        0.48f, 0.42f, 0.10f, 0f, 0f,
-                        0.48f, 0.42f, 0.10f, 0f, 0f,
-                        0.48f, 0.42f, 0.10f, 0f, 0f,
+                        bwR, bwG, bwB, 0f, 0f,
+                        bwR, bwG, bwB, 0f, 0f,
+                        bwR, bwG, bwB, 0f, 0f,
                         0f, 0f, 0f, 1f, 0f
                     )
                 ).also {
@@ -67,12 +77,12 @@ object ColorGrading {
                 }
             }
             LeitzLookProfile.MONOCHROM_HC -> {
-                // Monochrom High Contrast with Red optical filter weighting (dramatic street B&W)
+                // Monochrom High Contrast with selectable optical filter weighting
                 ColorMatrix(
                     floatArrayOf(
-                        0.66f, 0.28f, 0.06f, 0f, 0f,
-                        0.66f, 0.28f, 0.06f, 0f, 0f,
-                        0.66f, 0.28f, 0.06f, 0f, 0f,
+                        bwR, bwG, bwB, 0f, 0f,
+                        bwR, bwG, bwB, 0f, 0f,
+                        bwR, bwG, bwB, 0f, 0f,
                         0f, 0f, 0f, 1f, 0f
                     )
                 ).also {
@@ -214,6 +224,29 @@ object ColorGrading {
         return rotated
     }
 
+    fun straightenBitmap(source: Bitmap, angleDegrees: Float): Bitmap {
+        val clamped = angleDegrees.coerceIn(-10f, 10f)
+        if (kotlin.math.abs(clamped) < 0.8f) return source
+        val rad = Math.toRadians(kotlin.math.abs(clamped).toDouble())
+        val cosA = kotlin.math.cos(rad)
+        val sinA = kotlin.math.sin(rad)
+        val w = source.width.toFloat()
+        val h = source.height.toFloat()
+        // Zoom slightly so corners remain completely filled after rotation
+        val scale = maxOf(
+            ((w * cosA + h * sinA) / w).toFloat(),
+            ((h * cosA + w * sinA) / h).toFloat()
+        )
+        val matrix = Matrix().apply {
+            postRotate(-clamped, w / 2f, h / 2f)
+            postScale(scale, scale, w / 2f, h / 2f)
+        }
+        val out = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        canvas.drawBitmap(source, matrix, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+        return out
+    }
+
     fun applyLeitzLookWithOptionalLut(
         context: Context,
         source: Bitmap,
@@ -222,13 +255,14 @@ object ColorGrading {
         applyVignette: Boolean = true,
         applyGrain: Boolean = false,
         applyToneCurve: Boolean = true,
-        applyHalation: Boolean = false
+        applyHalation: Boolean = false,
+        monochromFilter: MonochromOpticalFilter = MonochromOpticalFilter.ORANGE
     ): Bitmap {
         val base = if (!customLutUri.isNullOrBlank()) {
             val lut = CubeLutParser.parseFromUri(context, customLutUri)
             if (lut != null) CubeLutParser.applyLutToBitmap(source, lut) else source
         } else source
-        return applyLeitzLook(base, look, applyVignette, applyGrain, applyToneCurve, applyHalation)
+        return applyLeitzLook(base, look, applyVignette, applyGrain, applyToneCurve, applyHalation, monochromFilter)
     }
 
     fun applyLeitzLook(
@@ -237,11 +271,12 @@ object ColorGrading {
         applyVignette: Boolean = true,
         applyGrain: Boolean = false,
         applyToneCurve: Boolean = true,
-        applyHalation: Boolean = false
+        applyHalation: Boolean = false,
+        monochromFilter: MonochromOpticalFilter = MonochromOpticalFilter.ORANGE
     ): Bitmap {
         val output = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(output)
-        val cm = buildColorMatrix(look)
+        val cm = buildColorMatrix(look, monochromFilter)
         if (applyToneCurve) {
             val c = 1.08f
             val t = (-0.5f * c + 0.5f) * 255f
@@ -486,6 +521,58 @@ object ColorGrading {
             val preferred = (shortSide * 0.022f).coerceIn(14f, 44f)
             paint.textSize = fitTextSize(paint, text, preferred, (source.width - pad * 2f).coerceAtLeast(100f))
             canvas.drawText(text, pad, source.height - pad, paint)
+            return result
+        }
+        if (style == WatermarkStyle.GALLERY_FRAME) {
+            val sideBorder = (shortSide * 0.028f).toInt().coerceIn(20, 72)
+            val bottomBar = (shortSide * 0.095f).toInt().coerceIn(84, 240)
+            val outW = source.width + sideBorder * 2
+            val outH = source.height + sideBorder + bottomBar
+            val result = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(result)
+            canvas.drawColor(Color.WHITE)
+            canvas.drawBitmap(source, sideBorder.toFloat(), sideBorder.toFloat(), null)
+
+            // Subtle hairline divider between photo and gallery caption bar
+            val dividerPaint = Paint().apply {
+                color = Color.parseColor("#E5E5EA")
+                strokeWidth = (shortSide * 0.0012f).coerceAtLeast(1f)
+            }
+            val barTop = (sideBorder + source.height).toFloat()
+            canvas.drawLine(sideBorder.toFloat(), barTop, (outW - sideBorder).toFloat(), barTop, dividerPaint)
+
+            val padX = sideBorder * 1.15f
+            val centerY = barTop + bottomBar / 2f
+            val dotRadius = (bottomBar * 0.14f).coerceAtMost(outW * 0.018f)
+            canvas.drawCircle(padX + dotRadius, centerY, dotRadius, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#E30613") })
+
+            val leftX = padX + dotRadius * 2.8f
+            val exifText = "f/${"%.1f".format(aperture)}  1/${shutterDenominator}s  ISO $iso"
+            val exifPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#222222")
+                textAlign = Paint.Align.RIGHT
+                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
+            }
+            exifPaint.textSize = fitTextSize(exifPaint, exifText, (bottomBar * 0.16f).coerceIn(12f, outW * 0.024f), outW * 0.42f)
+            val availLeft = (outW - padX - leftX - exifPaint.measureText(exifText) - outW * 0.03f).coerceAtLeast(80f)
+
+            val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#111111")
+                typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
+            }
+            titlePaint.textSize = fitTextSize(titlePaint, lensLabel, (bottomBar * 0.21f).coerceIn(14f, outW * 0.030f), availLeft)
+            canvas.drawText(lensLabel, leftX, centerY - bottomBar * 0.06f, titlePaint)
+
+            val subText = "$signature • $lookName"
+            val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#777777")
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+            }
+            subPaint.textSize = fitTextSize(subPaint, subText, (bottomBar * 0.14f).coerceIn(11f, outW * 0.020f), availLeft)
+            canvas.drawText(subText, leftX, centerY + bottomBar * 0.19f, subPaint)
+
+            val eFm = exifPaint.fontMetrics
+            canvas.drawText(exifText, outW - padX, centerY - (eFm.ascent + eFm.descent) / 2f, exifPaint)
             return result
         }
         val isDark = style == WatermarkStyle.BLACK_BAR

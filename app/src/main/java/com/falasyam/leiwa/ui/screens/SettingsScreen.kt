@@ -291,6 +291,9 @@ fun SettingsScreen(
             ToggleRow("Horizon Level (Sensor Dinamis)", settings.horizonLevelEnabled) {
                 onUpdateSettings(settings.copy(horizonLevelEnabled = it))
             }
+            ToggleRow("Auto-Straighten (Luruskan Foto Otomatis)", settings.autoStraightenEnabled) {
+                onUpdateSettings(settings.copy(autoStraightenEnabled = it))
+            }
             ToggleRow("Focus Peaking (Merah)", settings.focusPeakingEnabled) {
                 onUpdateSettings(settings.copy(focusPeakingEnabled = it))
             }

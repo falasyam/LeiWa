@@ -6,7 +6,9 @@ import android.graphics.RenderEffect
 import android.os.Build
 import android.view.TextureView
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -92,12 +94,26 @@ fun CameraScreen(
     onPanoramaCaptureFrame: () -> Unit = {},
     onPanoramaStitch: () -> Unit = {},
     onPanoramaReset: () -> Unit = {},
-    onToggleGrain: () -> Unit = {}
+    onToggleGrain: () -> Unit = {},
+    onMonochromFilterChange: (MonochromOpticalFilter) -> Unit = {},
+    onShareRecipe: (CameraRecipe) -> Unit = {},
+    shutterBlink: Boolean = false
 ) {
     val haptics = LocalHapticFeedback.current
     var managingRecipe by remember { mutableStateOf<CameraRecipe?>(null) }
     var renameDraft by remember { mutableStateOf("") }
     var showAspectMenu by remember { mutableStateOf(false) }
+    var isAdjustingMf by remember { mutableStateOf(false) }
+    val animatedFrameScale by animateFloatAsState(
+        targetValue = (28f / state.activeLens.focalMm.coerceAtLeast(28)).coerceIn(0.32f, 1.0f),
+        animationSpec = tween(durationMillis = 240),
+        label = "framelineScale"
+    )
+    val shutterBlackoutAlpha by animateFloatAsState(
+        targetValue = if (shutterBlink) 0.92f else 0f,
+        animationSpec = tween(durationMillis = if (shutterBlink) 45 else 110),
+        label = "shutterBlackout"
+    )
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -275,7 +291,7 @@ fun CameraScreen(
                 modifier = Modifier.fillMaxSize(),
                 update = { tv ->
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        val cm = ColorGrading.buildColorMatrix(state.activeLook)
+                        val cm = ColorGrading.buildColorMatrix(state.activeLook, state.settings.monochromFilter)
                         if (state.settings.viewfinderToneCurveEnabled) {
                             val c = 1.08f
                             val t = (-0.5f * c + 0.5f) * 255f
@@ -389,9 +405,9 @@ fun CameraScreen(
                     }
                 }
 
-                // Framelines Leica M (dynamically scaled for 28 / 35 / 50 / 75 / 90mm)
+                // Framelines Leica M (animated brightlines for 28 / 35 / 50 / 75 / 90mm)
                 if (state.settings.framelinesEnabled) {
-                    val frameScale = (28f / state.activeLens.focalMm.coerceAtLeast(28)).coerceIn(0.32f, 1.0f)
+                    val frameScale = animatedFrameScale
                     val baseMargin = 20.dp.toPx()
                     val innerW = (size.width - baseMargin * 2f) * frameScale
                     val innerH = (size.height - baseMargin * 2f) * frameScale
@@ -670,6 +686,86 @@ fun CameraScreen(
                 }
             }
 
+            // Shutter Blackout Simulation Overlay (~80ms physical leaf-shutter blink)
+            if (shutterBlackoutAlpha > 0.01f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = shutterBlackoutAlpha))
+                )
+            }
+
+            // Classic Leica M Exposure Meter Scale (-2 .. 0 .. +2) on right edge
+            if (!state.settings.leicaMdModeEnabled) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = 8.dp)
+                        .background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(4.dp))
+                        .padding(horizontal = 4.dp, vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    val evVal = state.exposureCompensation.coerceIn(-4, 4)
+                    listOf(2, 1, 0, -1, -2).forEach { tick ->
+                        val active = (tick * 2 == evVal) || (tick == 0 && kotlin.math.abs(evVal) <= 1)
+                        val color = when {
+                            tick == 0 && active -> LeicaGreen
+                            active -> LeicaRed
+                            else -> Color.White.copy(alpha = 0.35f)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .width(if (tick == 0) 10.dp else 6.dp)
+                                .height(2.dp)
+                                .background(color)
+                        )
+                    }
+                }
+            }
+
+            // Magnified 2x Focus Loupe badge while dragging MF slider
+            if (isAdjustingMf && state.currentMode == CameraMode.PRO && !state.settings.leicaMdModeEnabled) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(88.dp)
+                        .border(1.5.dp, LeicaAmber, RoundedCornerShape(6.dp))
+                        .background(Color.Black.copy(alpha = 0.25f), RoundedCornerShape(6.dp)),
+                    contentAlignment = Alignment.BottomCenter
+                ) {
+                    Text(
+                        text = "2× MF ${"%.2f".format(state.focusDistance)}",
+                        color = LeicaAmber,
+                        fontSize = 9.sp,
+                        fontFamily = FontFamily.Monospace,
+                        modifier = Modifier.padding(bottom = 4.dp)
+                    )
+                }
+            }
+
+            // Tabular Classic Leica Exposure Readout Bar (top-start of viewfinder)
+            if (!state.settings.leicaMdModeEnabled) {
+                val ssText = when {
+                    state.longExposureSeconds < 0f -> "BULB"
+                    state.longExposureSeconds > 0f -> "${state.longExposureSeconds.toInt()}s"
+                    else -> "1/${state.shutterSpeedDenominator}"
+                }
+                val evText = if (state.exposureCompensation >= 0) "+${state.exposureCompensation / 2f}" else "${state.exposureCompensation / 2f}"
+                Text(
+                    text = "$ssText   f/${"%.1f".format(state.activeLens.maxAperture)}   ISO ${state.iso}   ${evText}EV",
+                    color = LeicaWhite.copy(alpha = 0.9f),
+                    fontSize = 10.sp,
+                    fontFamily = FontFamily.Monospace,
+                    letterSpacing = 0.6.sp,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(start = 10.dp, top = 8.dp)
+                        .background(Color.Black.copy(alpha = 0.50f), RoundedCornerShape(4.dp))
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                )
+            }
+
             // Quick M-Style Look & Grain Switcher Badge (bottom-end of viewfinder)
             if (!state.settings.leicaMdModeEnabled) {
                 Row(
@@ -710,6 +806,23 @@ fun CameraScreen(
                             .clickable { onToggleGrain() }
                             .padding(horizontal = 6.dp, vertical = 3.dp)
                     )
+                    if (state.activeLook == LeitzLookProfile.MONOCHROM || state.activeLook == LeitzLookProfile.MONOCHROM_HC) {
+                        Text(
+                            text = "F:${state.settings.monochromFilter.label}",
+                            color = LeicaAmber,
+                            fontSize = 10.sp,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(Color.Black.copy(alpha = 0.68f))
+                                .border(1.dp, LeicaAmber, RoundedCornerShape(4.dp))
+                                .clickable {
+                                    val filters = MonochromOpticalFilter.entries
+                                    val next = filters[(filters.indexOf(state.settings.monochromFilter) + 1) % filters.size]
+                                    onMonochromFilterChange(next)
+                                }
+                                .padding(horizontal = 6.dp, vertical = 3.dp)
+                        )
+                    }
                 }
             }
 
@@ -780,7 +893,14 @@ fun CameraScreen(
 
             when (state.currentMode) {
                 CameraMode.PRO -> ProControlsPanel(
-                    state, onIsoChanged, onShutterChanged, onEvChanged, onFocusChanged, onWbChanged, onToggleBkt,
+                    state, onIsoChanged, onShutterChanged, onEvChanged,
+                    onFocusChanged = { d ->
+                        isAdjustingMf = true
+                        onFocusChanged(d)
+                    },
+                    onFocusChangeFinished = { isAdjustingMf = false },
+                    onWbChanged = onWbChanged,
+                    onToggleBkt = onToggleBkt,
                     onMeteringChange = onMeteringChange,
                     onLongExposureChange = onLongExposureChange,
                     onToggleAeAfLock = onToggleAeAfLock
@@ -939,13 +1059,18 @@ fun CameraScreen(
             containerColor = LeicaSurface,
             title = { Text("Kelola Recipe", color = LeicaWhite) },
             text = {
-                OutlinedTextField(
-                    value = renameDraft,
-                    onValueChange = { renameDraft = it },
-                    label = { Text("Nama Recipe", fontSize = 12.sp) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = renameDraft,
+                        onValueChange = { renameDraft = it },
+                        label = { Text("Nama Recipe", fontSize = 12.sp) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    TextButton(onClick = { onShareRecipe(recipe) }) {
+                        Text("Bagikan Recipe (.json)", color = LeicaWhite, fontSize = 12.sp)
+                    }
+                }
             },
             confirmButton = {
                 TextButton(onClick = {
@@ -985,7 +1110,8 @@ private fun ProControlsPanel(
     onToggleBkt: () -> Unit,
     onMeteringChange: (MeteringMode) -> Unit = {},
     onLongExposureChange: (Float) -> Unit = {},
-    onToggleAeAfLock: () -> Unit = {}
+    onToggleAeAfLock: () -> Unit = {},
+    onFocusChangeFinished: () -> Unit = {}
 ) {
     Column(
         modifier = Modifier
@@ -1080,6 +1206,7 @@ private fun ProControlsPanel(
         Slider(
             value = state.focusDistance,
             onValueChange = onFocusChanged,
+            onValueChangeFinished = onFocusChangeFinished,
             valueRange = 0f..1f,
             colors = SliderDefaults.colors(thumbColor = LeicaGreen, activeTrackColor = LeicaGreen)
         )

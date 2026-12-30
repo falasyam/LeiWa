@@ -92,6 +92,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 var latestThumbnail by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+                var shutterBlink by remember { mutableStateOf(false) }
                 val panoramaFrames = remember { mutableStateListOf<android.graphics.Bitmap>() }
 
                 fun triggerPhotoCapture(
@@ -104,6 +105,11 @@ class MainActivity : ComponentActivity() {
                 ) {
                     if (!::cameraManager.isInitialized) return
                     val s = uiState.settings
+                    coroutineScope.launch {
+                        shutterBlink = true
+                        delay(85L)
+                        shutterBlink = false
+                    }
                     if (s.shutterSoundEnabled) {
                         com.falasyam.leiwa.camera.audio.LeicaShutterSoundPlayer.play(s.leicaShutterSoundType)
                     }
@@ -136,6 +142,9 @@ class MainActivity : ComponentActivity() {
                         vintageHalationEnabled = s.vintageHalationEnabled,
                         vintageSwirlyBokehEnabled = s.vintageSwirlyBokehEnabled,
                         lensDistortionCorrection = s.lensDistortionCorrection,
+                        monochromFilter = s.monochromFilter,
+                        autoStraightenEnabled = s.autoStraightenEnabled,
+                        horizonAngleDegrees = uiState.horizonAngleDegrees,
                         shutterSoundEnabled = s.shutterSoundEnabled,
                         geotaggingEnabled = s.geotaggingEnabled,
                         onSaved = onResult
@@ -606,6 +615,30 @@ class MainActivity : ComponentActivity() {
                             uiState = uiState.copy(settings = updated, lastCapturedInfo = if (next) "Film Grain ON" else "Film Grain OFF")
                             coroutineScope.launch { settingsRepo.saveSettings(updated) }
                         },
+                        onMonochromFilterChange = { filter ->
+                            val updated = uiState.settings.copy(monochromFilter = filter)
+                            uiState = uiState.copy(settings = updated, lastCapturedInfo = "Filter Monochrom: ${filter.label}")
+                            coroutineScope.launch { settingsRepo.saveSettings(updated) }
+                        },
+                        onShareRecipe = { recipe ->
+                            val json = org.json.JSONObject().apply {
+                                put("id", recipe.id)
+                                put("name", recipe.name)
+                                put("look", recipe.look.name)
+                                put("iso", recipe.iso)
+                                put("shutterDenominator", recipe.shutterDenominator)
+                                put("wbKelvin", recipe.wbKelvin)
+                                put("grainEnabled", recipe.grainEnabled)
+                                put("vignetteEnabled", recipe.vignetteEnabled)
+                            }.toString(2)
+                            val sendIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                type = "application/json"
+                                putExtra(android.content.Intent.EXTRA_TEXT, json)
+                                putExtra(android.content.Intent.EXTRA_SUBJECT, "LeiWa Recipe: ${recipe.name}.json")
+                            }
+                            startActivity(android.content.Intent.createChooser(sendIntent, "Bagikan Recipe"))
+                        },
+                        shutterBlink = shutterBlink,
                         onAspectRatioChange = { ratio ->
                             val updated = uiState.settings.copy(aspectRatio = ratio)
                             uiState = uiState.copy(settings = updated)

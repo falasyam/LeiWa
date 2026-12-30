@@ -104,7 +104,15 @@ enum class WatermarkFontStyle(val label: String) {
 enum class WatermarkStyle(val label: String) {
     WHITE_BAR("Putih Klasik"),
     BLACK_BAR("Hitam Matte"),
-    MINIMAL_CORNER("Pojok Minimalis")
+    MINIMAL_CORNER("Pojok Minimalis"),
+    GALLERY_FRAME("Leica Gallery")
+}
+
+enum class MonochromOpticalFilter(val label: String) {
+    NONE("Netral"),
+    YELLOW("Kuning"),
+    ORANGE("Oranye"),
+    RED("Merah")
 }
 
 enum class GridOverlayOption(val label: String) {
@@ -167,6 +175,8 @@ data class CameraSettings(
     val vintageHalationEnabled: Boolean = false,
     val vintageSwirlyBokehEnabled: Boolean = false,
     val leicaShutterSoundType: LeicaShutterSoundType = LeicaShutterSoundType.M6_CLASSIC,
+    val monochromFilter: MonochromOpticalFilter = MonochromOpticalFilter.ORANGE,
+    val autoStraightenEnabled: Boolean = false,
     val intervalTimer: IntervalTimerOption = IntervalTimerOption.OFF,
     val framelinesEnabled: Boolean = true,
     val horizonLevelEnabled: Boolean = true,
