@@ -35,6 +35,8 @@ import com.google.mlkit.vision.segmentation.subject.SubjectSegmentation
 import com.google.mlkit.vision.segmentation.subject.SubjectSegmenterOptions
 import com.falasyam.leiwa.camera.audio.AudioGainRecorder
 import com.falasyam.leiwa.camera.audio.VideoAudioMuxer
+import com.falasyam.leiwa.camera.depth.DepthBokehRenderer
+import com.falasyam.leiwa.camera.depth.DepthEstimator
 import com.falasyam.leiwa.model.*
 import java.io.File
 import java.text.SimpleDateFormat
@@ -58,6 +60,10 @@ class Camera2Manager(
             .enableForegroundConfidenceMask()
             .build()
         SubjectSegmentation.getClient(options)
+    }
+
+    private val depthEstimator by lazy {
+        DepthEstimator(context)
     }
 
     private var cameraId: String? = null
@@ -663,6 +669,7 @@ class Camera2Manager(
             else -> "LEGACY"
         }
         val profilesCount = getSupportedVideoProfiles().size
+        val depthStatus = if (depthEstimator.isAvailable) "MiDaS Small TFLite (Aktif)" else "ML Kit + Guided Filter"
         val zoomRangeStr = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val zr = chars.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)
             if (zr != null) "${"%.2f".format(zr.lower)}x - ${"%.1f".format(zr.upper)}x" else "1.0x"
@@ -687,6 +694,7 @@ class Camera2Manager(
             appendLine("Preview Buffer: ${previewSize.width}x${previewSize.height}")
             appendLine("Min Focus Dist: ${minFocus ?: 0f} dioptri")
             appendLine("Profil Video Terdeteksi: $profilesCount opsi")
+            appendLine("Engine Depth Bokeh: $depthStatus")
         }
     }
 
@@ -1666,12 +1674,9 @@ class Camera2Manager(
         val inputImage = InputImage.fromBitmap(source, 0)
         subjectSegmenter.process(inputImage)
             .addOnSuccessListener { result ->
-                val mask = result.foregroundConfidenceMask
-                if (mask == null) {
-                    onComplete(applyRadialBokehFallback(source, aperture, swirlyBokeh))
-                    return@addOnSuccessListener
-                }
-
+                val rawMask = result.foregroundConfidenceMask
+                val w = source.width
+                val h = source.height
                 val sigScale = when (signature) {
                     LeicaBokehSignature.PORTRAIT_75MM -> 1.05f
                     LeicaBokehSignature.SOFT_90MM -> 0.90f
@@ -1680,25 +1685,60 @@ class Camera2Manager(
                     LeicaBokehSignature.STANDARD -> 0.85f
                 }
                 val blurFactor = (((8.0f - aperture) / 7.05f) * sigScale).coerceIn(0.08f, 1.0f)
+
+                val subjectMask = rawMask?.let { buf ->
+                    FloatArray(w * h) { buf.get(it).coerceIn(0f, 1f) }
+                }
+
+                // Pro Path: On-device MiDaS Depth Map + Guided Filter + 3-tier CoC Disc Bokeh
+                val depthMap = depthEstimator.estimateDepth(source)
+                if (depthMap != null) {
+                    val lightBlur = createCreamyBokehBackground(source, (blurFactor * 0.38f).coerceIn(0.08f, 1.0f))
+                    val medBlur = createCreamyBokehBackground(source, (blurFactor * 0.72f).coerceIn(0.12f, 1.0f))
+                    val strongBase = createCreamyBokehBackground(source, blurFactor)
+                    val strongBlur = if (swirlyBokeh) {
+                        applyOpticalSwirl(strongBase, strength = 0.55f + blurFactor * 0.35f)
+                    } else strongBase
+
+                    val out = DepthBokehRenderer.renderDepthBokeh(
+                        source = source,
+                        depthMap = depthMap,
+                        subjectMask = subjectMask,
+                        blurFactor = blurFactor,
+                        lightBlur = lightBlur,
+                        medBlur = medBlur,
+                        strongBlur = strongBlur
+                    )
+                    lightBlur.recycle()
+                    medBlur.recycle()
+                    if (strongBlur !== strongBase) strongBase.recycle()
+                    strongBlur.recycle()
+                    onComplete(out)
+                    return@addOnSuccessListener
+                }
+
+                // Fallback Path: ML Kit Subject Mask refined with edge-aware RGB Guided Filter
+                if (subjectMask == null) {
+                    onComplete(applyRadialBokehFallback(source, aperture, swirlyBokeh))
+                    return@addOnSuccessListener
+                }
+
                 val creamyBg = createCreamyBokehBackground(source, blurFactor)
                 val blurred = if (swirlyBokeh) {
                     applyOpticalSwirl(creamyBg, strength = 0.55f + blurFactor * 0.35f)
                 } else {
                     creamyBg
                 }
-                val out = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
-
-                val w = source.width
-                val h = source.height
-                val smoothMask = smoothConfidenceMask(mask, w, h)
+                val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
                 val srcPixels = IntArray(w * h)
                 val blurPixels = IntArray(w * h)
                 source.getPixels(srcPixels, 0, w, 0, 0, w, h)
                 blurred.getPixels(blurPixels, 0, w, 0, 0, w, h)
+                val refinedMask = DepthBokehRenderer.applyGuidedFilter(srcPixels, subjectMask, w, h, radius = 3, eps = 0.006f)
                 val outPixels = IntArray(w * h)
 
                 for (i in 0 until w * h) {
-                    val conf = smoothMask[i]
+                    val conf = refinedMask[i]
                     if (conf > 0.78f) {
                         outPixels[i] = srcPixels[i]
                     } else if (conf < 0.28f) {

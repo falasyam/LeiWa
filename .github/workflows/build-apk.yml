@@ -31,6 +31,15 @@ jobs:
         with:
           gradle-version: '8.7'
 
+      - name: Download MiDaS Small Depth Model (TFLite)
+        run: |
+          mkdir -p app/src/main/assets
+          curl -fSL --retry 3 \
+            "https://huggingface.co/mlboydaisuke/midas-small-litert/resolve/main/midas_small_256_fp16.tflite" \
+            -o app/src/main/assets/midas_small_256_fp16.tflite || \
+            echo "::warning::Gagal mengunduh midas_small_256_fp16.tflite; fallback ke ML Kit Guided Filter."
+          ls -lh app/src/main/assets/ || true
+
       - name: Decode Release Keystore
         id: keystore
         env:

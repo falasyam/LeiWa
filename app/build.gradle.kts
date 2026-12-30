@@ -62,6 +62,10 @@ android {
         buildConfig = true
     }
 
+    androidResources {
+        noCompress += "tflite"
+    }
+
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
@@ -94,4 +98,7 @@ dependencies {
 
     // ML Kit Subject Segmentation (AI Portrait Bokeh)
     implementation("com.google.android.gms:play-services-mlkit-subject-segmentation:16.0.0-beta1")
+
+    // TensorFlow Lite (On-device MiDaS Monocular Depth Estimation)
+    implementation("org.tensorflow:tensorflow-lite:2.16.1")
 }
