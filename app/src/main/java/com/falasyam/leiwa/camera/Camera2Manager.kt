@@ -1292,32 +1292,181 @@ class Camera2Manager(
         }
     }
 
+    /**
+     * Generates a creamy optical bokeh layer using a fast downscaled 2-pass separable
+     * blur with highlight-boosted weighting so bright lights bloom like real lens bokeh.
+     */
+    private fun createCreamyBokehBackground(source: Bitmap, blurFactor: Float): Bitmap {
+        val w = source.width
+        val h = source.height
+        val maxDim = 960f
+        val downScale = (maxDim / maxOf(w, h).toFloat()).coerceAtMost(1.0f)
+        val dw = (w * downScale).toInt().coerceAtLeast(32)
+        val dh = (h * downScale).toInt().coerceAtLeast(32)
+
+        val work = Bitmap.createScaledBitmap(source, dw, dh, true)
+        val pixels = IntArray(dw * dh)
+        val tmp = IntArray(dw * dh)
+        work.getPixels(pixels, 0, dw, 0, 0, dw, dh)
+
+        val radius = (3 + (blurFactor * 16f).toInt()).coerceIn(3, 20)
+
+        // Two passes of separable blur with highlight weighting approximate a smooth optical disc
+        repeat(2) {
+            // Horizontal pass
+            for (y in 0 until dh) {
+                val rowOff = y * dw
+                for (x in 0 until dw) {
+                    var rSum = 0f
+                    var gSum = 0f
+                    var bSum = 0f
+                    var wSum = 0f
+                    val x0 = (x - radius).coerceAtLeast(0)
+                    val x1 = (x + radius).coerceAtMost(dw - 1)
+                    var xx = x0
+                    while (xx <= x1) {
+                        val p = pixels[rowOff + xx]
+                        val r = (p shr 16) and 0xFF
+                        val g = (p shr 8) and 0xFF
+                        val b = p and 0xFF
+                        val luma = (0.299f * r + 0.587f * g + 0.114f * b) / 255f
+                        val wt = 1f + luma * luma * luma * 2.2f
+                        rSum += r * wt
+                        gSum += g * wt
+                        bSum += b * wt
+                        wSum += wt
+                        xx += 2
+                    }
+                    tmp[rowOff + x] = Color.rgb(
+                        (rSum / wSum).toInt().coerceIn(0, 255),
+                        (gSum / wSum).toInt().coerceIn(0, 255),
+                        (bSum / wSum).toInt().coerceIn(0, 255)
+                    )
+                }
+            }
+            // Vertical pass
+            for (y in 0 until dh) {
+                val y0 = (y - radius).coerceAtLeast(0)
+                val y1 = (y + radius).coerceAtMost(dh - 1)
+                for (x in 0 until dw) {
+                    var rSum = 0f
+                    var gSum = 0f
+                    var bSum = 0f
+                    var wSum = 0f
+                    var yy = y0
+                    while (yy <= y1) {
+                        val p = tmp[yy * dw + x]
+                        val r = (p shr 16) and 0xFF
+                        val g = (p shr 8) and 0xFF
+                        val b = p and 0xFF
+                        val luma = (0.299f * r + 0.587f * g + 0.114f * b) / 255f
+                        val wt = 1f + luma * luma * luma * 2.2f
+                        rSum += r * wt
+                        gSum += g * wt
+                        bSum += b * wt
+                        wSum += wt
+                        yy += 2
+                    }
+                    pixels[y * dw + x] = Color.rgb(
+                        (rSum / wSum).toInt().coerceIn(0, 255),
+                        (gSum / wSum).toInt().coerceIn(0, 255),
+                        (bSum / wSum).toInt().coerceIn(0, 255)
+                    )
+                }
+            }
+        }
+
+        work.setPixels(pixels, 0, dw, 0, 0, dw, dh)
+        val upscaled = Bitmap.createScaledBitmap(work, w, h, true)
+        if (upscaled !== work) work.recycle()
+        return upscaled
+    }
+
+    /**
+     * Authentic vintage Petzval / Helios 44-2 tangential swirl blur.
+     * Samples along circular arcs centered on the optical axis with quadratic
+     * edge falloff and highlight bloom weighting so specular dots swirl into arcs.
+     */
+    private fun applyOpticalSwirl(source: Bitmap, strength: Float = 0.85f): Bitmap {
+        val w = source.width
+        val h = source.height
+        val maxDim = 720f
+        val downScale = (maxDim / maxOf(w, h).toFloat()).coerceAtMost(1.0f)
+        val dw = (w * downScale).toInt().coerceAtLeast(32)
+        val dh = (h * downScale).toInt().coerceAtLeast(32)
+
+        val work = Bitmap.createScaledBitmap(source, dw, dh, true)
+        val srcPx = IntArray(dw * dh)
+        val outPx = IntArray(dw * dh)
+        work.getPixels(srcPx, 0, dw, 0, 0, dw, dh)
+
+        val cx = dw * 0.5f
+        val cy = dh * 0.5f
+        val maxR = kotlin.math.sqrt(cx * cx + cy * cy).coerceAtLeast(1f)
+        val innerR = 0.20f
+        val maxAngleRad = 0.14f * strength.coerceIn(0.2f, 1.5f)
+        val taps = 11
+        val halfTaps = taps / 2
+
+        for (y in 0 until dh) {
+            val dy = y - cy
+            val rowOff = y * dw
+            for (x in 0 until dw) {
+                val dx = x - cx
+                val r = kotlin.math.sqrt(dx * dx + dy * dy)
+                val normR = (r / maxR).coerceIn(0f, 1f)
+                if (normR <= innerR) {
+                    outPx[rowOff + x] = srcPx[rowOff + x]
+                    continue
+                }
+                val edge = ((normR - innerR) / (1f - innerR)).coerceIn(0f, 1f)
+                val angleSpan = maxAngleRad * edge * edge
+                val stepAngle = angleSpan / halfTaps
+
+                var rSum = 0f
+                var gSum = 0f
+                var bSum = 0f
+                var wSum = 0f
+
+                for (k in -halfTaps..halfTaps) {
+                    val theta = k * stepAngle
+                    val cosT = kotlin.math.cos(theta)
+                    val sinT = kotlin.math.sin(theta)
+                    val sx = (cx + dx * cosT - dy * sinT).toInt().coerceIn(0, dw - 1)
+                    val sy = (cy + dx * sinT + dy * cosT).toInt().coerceIn(0, dh - 1)
+                    val p = srcPx[sy * dw + sx]
+                    val pr = (p shr 16) and 0xFF
+                    val pg = (p shr 8) and 0xFF
+                    val pb = p and 0xFF
+                    val luma = (0.299f * pr + 0.587f * pg + 0.114f * pb) / 255f
+                    val wt = 1f + luma * luma * 1.8f
+                    rSum += pr * wt
+                    gSum += pg * wt
+                    bSum += pb * wt
+                    wSum += wt
+                }
+                outPx[rowOff + x] = Color.rgb(
+                    (rSum / wSum).toInt().coerceIn(0, 255),
+                    (gSum / wSum).toInt().coerceIn(0, 255),
+                    (bSum / wSum).toInt().coerceIn(0, 255)
+                )
+            }
+        }
+
+        work.setPixels(outPx, 0, dw, 0, 0, dw, dh)
+        val upscaled = Bitmap.createScaledBitmap(work, w, h, true)
+        if (upscaled !== work) work.recycle()
+        return upscaled
+    }
+
     private fun applySwirlyEdgeOverlay(source: Bitmap): Bitmap {
         val w = source.width
         val h = source.height
         val cx = w / 2f
         val cy = h / 2f
-        val radius = minOf(w, h) * 0.46f
+        val radius = minOf(w, h) * 0.48f
 
-        val small = Bitmap.createScaledBitmap(source, (w / 6).coerceAtLeast(16), (h / 6).coerceAtLeast(16), true)
-        val blurred = Bitmap.createScaledBitmap(small, w, h, true)
-        val swirledBg = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val sCanvas = Canvas(swirledBg)
-        sCanvas.drawBitmap(blurred, 0f, 0f, null)
-
-        // Subtle counter-rotated translucent copies create vintage Petzval/Helios swirl on edges
-        val swirlPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { alpha = 85 }
-        sCanvas.save()
-        sCanvas.rotate(3.5f, cx, cy)
-        sCanvas.scale(1.04f, 1.04f, cx, cy)
-        sCanvas.drawBitmap(blurred, 0f, 0f, swirlPaint)
-        sCanvas.restore()
-        sCanvas.save()
-        sCanvas.rotate(-3.5f, cx, cy)
-        sCanvas.scale(1.04f, 1.04f, cx, cy)
-        sCanvas.drawBitmap(blurred, 0f, 0f, swirlPaint)
-        sCanvas.restore()
-
+        val swirledBg = applyOpticalSwirl(source, strength = 0.95f)
         val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val oCanvas = Canvas(out)
         oCanvas.drawBitmap(swirledBg, 0f, 0f, null)
@@ -1328,7 +1477,7 @@ class Camera2Manager(
         val grad = RadialGradient(
             cx, cy, radius,
             intArrayOf(Color.WHITE, Color.WHITE, Color.TRANSPARENT),
-            floatArrayOf(0f, 0.58f, 1f),
+            floatArrayOf(0f, 0.52f, 1f),
             Shader.TileMode.CLAMP
         )
         oCanvas.saveLayer(0f, 0f, w.toFloat(), h.toFloat(), Paint())
@@ -1337,8 +1486,6 @@ class Camera2Manager(
         oCanvas.drawBitmap(source, 0f, 0f, maskPaint)
         oCanvas.restore()
 
-        small.recycle()
-        blurred.recycle()
         swirledBg.recycle()
         return out
     }
@@ -1364,21 +1511,17 @@ class Camera2Manager(
             .addOnSuccessListener { result ->
                 val mask = result.foregroundConfidenceMask
                 if (mask == null) {
-                    val fb = applyRadialBokehFallback(source, aperture)
-                    onComplete(if (swirlyBokeh) applySwirlyEdgeOverlay(fb) else fb)
+                    onComplete(applyRadialBokehFallback(source, aperture, swirlyBokeh))
                     return@addOnSuccessListener
                 }
 
-                val blurFactor = ((8.0f - aperture) / 7.05f).coerceIn(0.05f, 1.0f)
-                val scale = (1f - blurFactor * 0.85f).coerceIn(0.08f, 0.5f)
-                val small = Bitmap.createScaledBitmap(
-                    source,
-                    (source.width * scale).toInt().coerceAtLeast(16),
-                    (source.height * scale).toInt().coerceAtLeast(16),
-                    true
-                )
-                val rawBlurred = Bitmap.createScaledBitmap(small, source.width, source.height, true)
-                val blurred = if (swirlyBokeh) applySwirlyEdgeOverlay(rawBlurred) else rawBlurred
+                val blurFactor = ((8.0f - aperture) / 7.05f).coerceIn(0.12f, 1.0f)
+                val creamyBg = createCreamyBokehBackground(source, blurFactor)
+                val blurred = if (swirlyBokeh) {
+                    applyOpticalSwirl(creamyBg, strength = 0.75f + blurFactor * 0.45f)
+                } else {
+                    creamyBg
+                }
                 val out = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
 
                 val w = source.width
@@ -1391,53 +1534,54 @@ class Camera2Manager(
 
                 for (i in 0 until w * h) {
                     val conf = mask.get(i).coerceIn(0f, 1f)
-                    if (conf > 0.65f) {
+                    if (conf > 0.72f) {
                         outPixels[i] = srcPixels[i]
-                    } else if (conf < 0.25f) {
+                    } else if (conf < 0.18f) {
                         outPixels[i] = blurPixels[i]
                     } else {
-                        val t = (conf - 0.25f) / 0.40f
+                        val lin = (conf - 0.18f) / 0.54f
+                        val t = lin * lin * (3f - 2f * lin) // smoothstep edge feathering
                         val sR = (srcPixels[i] shr 16) and 0xFF
                         val sG = (srcPixels[i] shr 8) and 0xFF
                         val sB = srcPixels[i] and 0xFF
                         val bR = (blurPixels[i] shr 16) and 0xFF
                         val bG = (blurPixels[i] shr 8) and 0xFF
                         val bB = blurPixels[i] and 0xFF
-                        val r = (sR * t + bR * (1 - t)).toInt()
-                        val g = (sG * t + bG * (1 - t)).toInt()
-                        val b = (sB * t + bB * (1 - t)).toInt()
+                        val r = (sR * t + bR * (1f - t)).toInt()
+                        val g = (sG * t + bG * (1f - t)).toInt()
+                        val b = (sB * t + bB * (1f - t)).toInt()
                         outPixels[i] = Color.rgb(r, g, b)
                     }
                 }
                 out.setPixels(outPixels, 0, w, 0, 0, w, h)
-                small.recycle()
-                if (blurred !== rawBlurred) rawBlurred.recycle()
+                if (blurred !== creamyBg) creamyBg.recycle()
                 blurred.recycle()
                 onComplete(out)
             }
             .addOnFailureListener {
-                val fb = applyRadialBokehFallback(source, aperture)
-                onComplete(if (swirlyBokeh) applySwirlyEdgeOverlay(fb) else fb)
+                onComplete(applyRadialBokehFallback(source, aperture, swirlyBokeh))
             }
     }
 
-    private fun applyRadialBokehFallback(source: Bitmap, aperture: Float): Bitmap {
-        val blurFactor = ((8.0f - aperture) / 7.05f).coerceIn(0.05f, 1.0f)
-        val scale = (1f - blurFactor * 0.85f).coerceIn(0.08f, 0.5f)
-        val small = Bitmap.createScaledBitmap(
-            source,
-            (source.width * scale).toInt().coerceAtLeast(16),
-            (source.height * scale).toInt().coerceAtLeast(16),
-            true
-        )
-        val blurred = Bitmap.createScaledBitmap(small, source.width, source.height, true)
+    private fun applyRadialBokehFallback(
+        source: Bitmap,
+        aperture: Float,
+        swirlyBokeh: Boolean = false
+    ): Bitmap {
+        val blurFactor = ((8.0f - aperture) / 7.05f).coerceIn(0.12f, 1.0f)
+        val creamyBg = createCreamyBokehBackground(source, blurFactor)
+        val blurred = if (swirlyBokeh) {
+            applyOpticalSwirl(creamyBg, strength = 0.75f + blurFactor * 0.45f)
+        } else {
+            creamyBg
+        }
         val result = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(result)
         canvas.drawBitmap(blurred, 0f, 0f, null)
 
         val cx = source.width / 2f
         val cy = source.height / 2f
-        val radius = minOf(source.width, source.height) * 0.42f
+        val radius = minOf(source.width, source.height) * 0.45f
 
         val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = BitmapShader(source, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
@@ -1445,7 +1589,7 @@ class Camera2Manager(
         val alphaGradient = RadialGradient(
             cx, cy, radius,
             intArrayOf(Color.WHITE, Color.WHITE, Color.TRANSPARENT),
-            floatArrayOf(0f, 0.55f, 1f),
+            floatArrayOf(0f, 0.50f, 1f),
             Shader.TileMode.CLAMP
         )
         canvas.saveLayer(0f, 0f, source.width.toFloat(), source.height.toFloat(), Paint())
@@ -1454,7 +1598,7 @@ class Camera2Manager(
         canvas.drawBitmap(source, 0f, 0f, maskPaint)
         canvas.restore()
 
-        small.recycle()
+        if (blurred !== creamyBg) creamyBg.recycle()
         blurred.recycle()
         return result
     }
