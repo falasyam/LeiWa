@@ -7,6 +7,9 @@ on:
     branches: [ "main", "master" ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -79,3 +82,20 @@ jobs:
         with:
           name: leica-camera-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Create Automatic GitHub Release
+        if: github.event_name == 'push' && steps.keystore.outputs.signed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION_NAME=$(grep -oE 'versionName\s*=\s*"[^"]+"' app/build.gradle.kts | head -n1 | cut -d'"' -f2)
+          TAG="v${VERSION_NAME}-b${{ github.run_number }}"
+          APK_NAME="LeiWa-${TAG}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$APK_NAME"
+          COMMIT_MSG=$(git log -1 --pretty=%s)
+          gh release create "$TAG" "$APK_NAME" \
+            --title "LeiWa Camera ${TAG}" \
+            --notes "Auto-release dari commit \`${{ github.sha }}\`: ${COMMIT_MSG}
+
+          > Signed dengan keystore tetap — dapat langsung ditimpa di atas versi release sebelumnya tanpa uninstall." \
+            --target "${{ github.sha }}"

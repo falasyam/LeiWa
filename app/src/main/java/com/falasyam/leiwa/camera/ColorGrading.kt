@@ -266,42 +266,88 @@ object ColorGrading {
         return rotated
     }
 
+    /**
+     * Multi-scale optical Tiffen / NiSi Black Mist diffusion filter.
+     * Builds a smooth luminance-keyed highlight mask (leaving shadows & skin rich and crisp),
+     * then composites 3 concentric blur radii (tight specular halo, medium glow, wide haze)
+     * with a barely warm cream tint via SCREEN blend.
+     */
     private fun applyBlackMistFilter(output: Bitmap, canvas: Canvas, filter: BlackMistFilter) {
         val isHalf = filter == BlackMistFilter.HALF
-        val scaleDiv = if (isHalf) 14 else 18
-        val smallW = (output.width / scaleDiv).coerceAtLeast(16)
-        val smallH = (output.height / scaleDiv).coerceAtLeast(16)
-        val small = Bitmap.createScaledBitmap(output, smallW, smallH, true)
-        val bloom = Bitmap.createScaledBitmap(small, output.width, output.height, true)
-        small.recycle()
+        val w = output.width
+        val h = output.height
 
-        // Isolate highlights & bloom via SCREEN blend (soft halation around lamps & sky)
-        val threshold = if (isHalf) -105f else -135f
-        val gain = if (isHalf) 1.50f else 1.32f
-        val opacity = if (isHalf) 0.52f else 0.30f
-        val mistPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            colorFilter = ColorMatrixColorFilter(
-                ColorMatrix(
-                    floatArrayOf(
-                        gain, 0f, 0f, 0f, threshold,
-                        0f, gain, 0f, 0f, threshold,
-                        0f, 0f, gain, 0f, threshold,
-                        0f, 0f, 0f, opacity, 0f
-                    )
-                )
+        // 1. Extract smooth-knee highlight buffer at 1/4 resolution so mid-tones stay clean
+        val keyW = (w / 4).coerceAtLeast(32)
+        val keyH = (h / 4).coerceAtLeast(32)
+        val keyBmp = Bitmap.createScaledBitmap(output, keyW, keyH, true)
+        val px = IntArray(keyW * keyH)
+        keyBmp.getPixels(px, 0, keyW, 0, 0, keyW, keyH)
+
+        val knee = if (isHalf) 0.56f else 0.66f
+        val span = (1f - knee).coerceAtLeast(0.05f)
+        for (i in px.indices) {
+            val p = px[i]
+            val r = (p shr 16) and 0xFF
+            val g = (p shr 8) and 0xFF
+            val b = p and 0xFF
+            val luma = (0.299f * r + 0.587f * g + 0.114f * b) / 255f
+            if (luma <= knee) {
+                px[i] = Color.BLACK
+            } else {
+                val t = ((luma - knee) / span).coerceIn(0f, 1f)
+                // Smooth quadratic response emphasizes bright lamps/speculars over flat sky
+                val k = t * t * (if (isHalf) 1.0f else 0.85f)
+                // Barely warm cream glass scatter tint
+                val nr = (r * k * 1.03f).toInt().coerceIn(0, 255)
+                val ng = (g * k * 0.99f).toInt().coerceIn(0, 255)
+                val nb = (b * k * 0.92f).toInt().coerceIn(0, 255)
+                px[i] = Color.rgb(nr, ng, nb)
+            }
+        }
+        keyBmp.setPixels(px, 0, keyW, 0, 0, keyW, keyH)
+
+        // 2. Three-tier optical diffusion pyramid (tight halo + mid bloom + wide atmospheric scatter)
+        val layers = if (isHalf) {
+            listOf(
+                Triple(6, 0.50f, "tight"),
+                Triple(14, 0.42f, "mid"),
+                Triple(28, 0.28f, "wide")
             )
+        } else {
+            listOf(
+                Triple(6, 0.30f, "tight"),
+                Triple(14, 0.22f, "mid"),
+                Triple(28, 0.14f, "wide")
+            )
+        }
+        val screenPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
             xfermode = PorterDuffXfermode(PorterDuff.Mode.SCREEN)
         }
-        canvas.drawBitmap(bloom, 0f, 0f, mistPaint)
-        bloom.recycle()
+        for ((div, opacity, _) in layers) {
+            val lw = (w / div).coerceAtLeast(16)
+            val lh = (h / div).coerceAtLeast(16)
+            val down = Bitmap.createScaledBitmap(keyBmp, lw, lh, true)
+            // Secondary upscale through intermediate size produces a smoother Gaussian-like falloff
+            val mid = Bitmap.createScaledBitmap(down, (lw * 2).coerceAtMost(w), (lh * 2).coerceAtMost(h), true)
+            val up = Bitmap.createScaledBitmap(mid, w, h, true)
+            down.recycle()
+            if (mid !== up) mid.recycle()
+            screenPaint.alpha = (opacity * 255f).toInt().coerceIn(0, 255)
+            canvas.drawBitmap(up, 0f, 0f, screenPaint)
+            up.recycle()
+        }
+        keyBmp.recycle()
 
-        // Subtle lifted black floor characteristic of optical Black Mist glass
-        val lift = if (isHalf) 14 else 7
-        val liftPaint = Paint().apply {
-            color = Color.argb(lift, 240, 238, 232)
-            xfermode = PorterDuffXfermode(PorterDuff.Mode.SCREEN)
-        }
-        canvas.drawRect(0f, 0f, output.width.toFloat(), output.height.toFloat(), liftPaint)
+        // 3. Minimal shadow-floor softness typical of optical Black Mist glass (keeps rich blacks)
+        val lift = if (isHalf) 7 else 3
+        canvas.drawRect(
+            0f, 0f, w.toFloat(), h.toFloat(),
+            Paint().apply {
+                color = Color.argb(lift, 245, 240, 230)
+                xfermode = PorterDuffXfermode(PorterDuff.Mode.SCREEN)
+            }
+        )
     }
 
     /**
