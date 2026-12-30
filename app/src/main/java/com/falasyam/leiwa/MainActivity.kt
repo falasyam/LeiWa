@@ -143,6 +143,7 @@ class MainActivity : ComponentActivity() {
                         vintageSwirlyBokehEnabled = s.vintageSwirlyBokehEnabled,
                         lensDistortionCorrection = s.lensDistortionCorrection,
                         monochromFilter = s.monochromFilter,
+                        lookIntensity = s.lookIntensity,
                         autoStraightenEnabled = s.autoStraightenEnabled,
                         horizonAngleDegrees = uiState.horizonAngleDegrees,
                         shutterSoundEnabled = s.shutterSoundEnabled,
@@ -637,6 +638,11 @@ class MainActivity : ComponentActivity() {
                                 putExtra(android.content.Intent.EXTRA_SUBJECT, "LeiWa Recipe: ${recipe.name}.json")
                             }
                             startActivity(android.content.Intent.createChooser(sendIntent, "Bagikan Recipe"))
+                        },
+                        onLookIntensityChange = { value ->
+                            val updated = uiState.settings.copy(lookIntensity = value.coerceIn(0f, 1f))
+                            uiState = uiState.copy(settings = updated)
+                            coroutineScope.launch { settingsRepo.saveSettings(updated) }
                         },
                         shutterBlink = shutterBlink,
                         onAspectRatioChange = { ratio ->

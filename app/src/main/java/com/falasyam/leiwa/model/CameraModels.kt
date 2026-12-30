@@ -16,6 +16,9 @@ enum class LeitzLookProfile(val displayName: String, val contrast: Float, val sa
     MONOCHROM("Leitz Monochrom", 1.30f, 0.0f),
     MONOCHROM_HC("Monochrom HC", 1.65f, 0.0f),
     CINE_CLASSIC("Leitz Cine Classic", 1.10f, 0.85f),
+    BLEACH_BYPASS("Bleach Bypass", 1.38f, 0.48f),
+    TEAL_BRASS("Teal & Brass", 1.18f, 1.05f),
+    CLASSIC_SEPIA("Classic Sepia", 1.16f, 0.35f),
     L_LOG("L-Log (Flat Cine)", 0.78f, 0.65f)
 }
 
@@ -176,6 +179,7 @@ data class CameraSettings(
     val vintageSwirlyBokehEnabled: Boolean = false,
     val leicaShutterSoundType: LeicaShutterSoundType = LeicaShutterSoundType.M6_CLASSIC,
     val monochromFilter: MonochromOpticalFilter = MonochromOpticalFilter.ORANGE,
+    val lookIntensity: Float = 1.0f,
     val autoStraightenEnabled: Boolean = false,
     val intervalTimer: IntervalTimerOption = IntervalTimerOption.OFF,
     val framelinesEnabled: Boolean = true,

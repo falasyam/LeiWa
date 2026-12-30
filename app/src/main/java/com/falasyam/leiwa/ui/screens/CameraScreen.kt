@@ -6,7 +6,11 @@ import android.graphics.RenderEffect
 import android.os.Build
 import android.view.TextureView
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.animation.fadeIn
@@ -97,6 +101,7 @@ fun CameraScreen(
     onToggleGrain: () -> Unit = {},
     onMonochromFilterChange: (MonochromOpticalFilter) -> Unit = {},
     onShareRecipe: (CameraRecipe) -> Unit = {},
+    onLookIntensityChange: (Float) -> Unit = {},
     shutterBlink: Boolean = false
 ) {
     val haptics = LocalHapticFeedback.current
@@ -113,6 +118,13 @@ fun CameraScreen(
         targetValue = if (shutterBlink) 0.92f else 0f,
         animationSpec = tween(durationMillis = if (shutterBlink) 45 else 110),
         label = "shutterBlackout"
+    )
+    val blinkTransition = rememberInfiniteTransition(label = "highlightBlinkies")
+    val blinkAlpha by blinkTransition.animateFloat(
+        initialValue = 0.14f,
+        targetValue = 0.56f,
+        animationSpec = infiniteRepeatable(animation = tween(420), repeatMode = RepeatMode.Reverse),
+        label = "blinkAlpha"
     )
     Column(
         modifier = Modifier
@@ -382,12 +394,12 @@ fun CameraScreen(
                     drawCircle(dotColor, radius = 4.dp.toPx(), center = Offset(size.width / 2f, size.height / 2f + pitchOffsetY))
                 }
 
-                // Zebra Pattern Overlay (Overexposure clipping)
+                // Blinking Highlight Warning Overlay (Blinkies for blown highlights)
                 if (state.settings.zebraPatternEnabled) {
                     val block = 10.dp.toPx()
                     state.zebraBlocks.forEach { (nx, ny) ->
                         drawRect(
-                            color = Color.White.copy(alpha = 0.35f),
+                            color = LeicaRed.copy(alpha = blinkAlpha),
                             topLeft = Offset(nx * size.width, ny * size.height),
                             size = Size(block, block)
                         )
@@ -405,27 +417,39 @@ fun CameraScreen(
                     }
                 }
 
-                // Framelines Leica M (animated brightlines for 28 / 35 / 50 / 75 / 90mm)
+                // Framelines Leica M (animated Dual Brightlines: primary + paired telephoto preview)
                 if (state.settings.framelinesEnabled) {
-                    val frameScale = animatedFrameScale
+                    val pairs = listOf(
+                        animatedFrameScale to 0.85f,
+                        when (state.activeLens.focalMm) {
+                            28 -> (28f / 90f) to 0.38f
+                            35 -> (28f / 75f) to 0.38f
+                            50 -> (28f / 90f) to 0.38f
+                            else -> 0f to 0f
+                        }
+                    )
                     val baseMargin = 20.dp.toPx()
-                    val innerW = (size.width - baseMargin * 2f) * frameScale
-                    val innerH = (size.height - baseMargin * 2f) * frameScale
-                    val left = (size.width - innerW) / 2f
-                    val top = (size.height - innerH) / 2f
-                    val right = left + innerW
-                    val bottom = top + innerH
-                    val len = (30.dp.toPx() * frameScale).coerceAtLeast(14.dp.toPx())
-                    val color = Color.White.copy(alpha = 0.82f)
-                    val strokeW = 2.dp.toPx()
-                    drawLine(color, Offset(left, top), Offset(left + len, top), strokeWidth = strokeW)
-                    drawLine(color, Offset(left, top), Offset(left, top + len), strokeWidth = strokeW)
-                    drawLine(color, Offset(right, top), Offset(right - len, top), strokeWidth = strokeW)
-                    drawLine(color, Offset(right, top), Offset(right, top + len), strokeWidth = strokeW)
-                    drawLine(color, Offset(left, bottom), Offset(left + len, bottom), strokeWidth = strokeW)
-                    drawLine(color, Offset(left, bottom), Offset(left, bottom - len), strokeWidth = strokeW)
-                    drawLine(color, Offset(right, bottom), Offset(right - len, bottom), strokeWidth = strokeW)
-                    drawLine(color, Offset(right, bottom), Offset(right, bottom - len), strokeWidth = strokeW)
+                    pairs.forEachIndexed { idx, (scale, alpha) ->
+                        if (scale > 0.1f) {
+                            val innerW = (size.width - baseMargin * 2f) * scale
+                            val innerH = (size.height - baseMargin * 2f) * scale
+                            val left = (size.width - innerW) / 2f
+                            val top = (size.height - innerH) / 2f
+                            val right = left + innerW
+                            val bottom = top + innerH
+                            val len = (30.dp.toPx() * scale).coerceAtLeast(12.dp.toPx())
+                            val color = if (idx == 0) Color.White.copy(alpha = alpha) else LeicaAmber.copy(alpha = alpha)
+                            val strokeW = if (idx == 0) 2.dp.toPx() else 1.2.dp.toPx()
+                            drawLine(color, Offset(left, top), Offset(left + len, top), strokeWidth = strokeW)
+                            drawLine(color, Offset(left, top), Offset(left, top + len), strokeWidth = strokeW)
+                            drawLine(color, Offset(right, top), Offset(right - len, top), strokeWidth = strokeW)
+                            drawLine(color, Offset(right, top), Offset(right, top + len), strokeWidth = strokeW)
+                            drawLine(color, Offset(left, bottom), Offset(left + len, bottom), strokeWidth = strokeW)
+                            drawLine(color, Offset(left, bottom), Offset(left, bottom - len), strokeWidth = strokeW)
+                            drawLine(color, Offset(right, bottom), Offset(right - len, bottom), strokeWidth = strokeW)
+                            drawLine(color, Offset(right, bottom), Offset(right, bottom - len), strokeWidth = strokeW)
+                        }
+                    }
                 }
 
                 // Dynamic Horizon Level (Waterpass driven by accelerometer)
@@ -721,6 +745,20 @@ fun CameraScreen(
                                 .background(color)
                         )
                     }
+                    Spacer(Modifier.height(4.dp))
+                    // Quick EV dial buttons directly in viewfinder (-1 / 0 / +1 EV)
+                    listOf(2 to "+1", 0 to "0", -2 to "-1").forEach { (step, label) ->
+                        val selected = state.exposureCompensation == step
+                        Text(
+                            text = label,
+                            color = if (selected) LeicaAmber else LeicaGray,
+                            fontSize = 8.sp,
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier
+                                .clickable { onEvChanged(step) }
+                                .padding(vertical = 1.dp)
+                        )
+                    }
                 }
             }
 
@@ -911,14 +949,16 @@ fun CameraScreen(
                     onManageRecipe = { recipe ->
                         renameDraft = recipe.name
                         managingRecipe = recipe
-                    }
+                    },
+                    onLookIntensityChange = onLookIntensityChange
                 )
                 CameraMode.FOTO -> QuickLookStrip(
                     state, onLookSelected, onApplyRecipe, onSaveRecipe,
                     onManageRecipe = { recipe ->
                         renameDraft = recipe.name
                         managingRecipe = recipe
-                    }
+                    },
+                    onLookIntensityChange = onLookIntensityChange
                 )
                 CameraMode.VIDEO -> VideoControlsStrip(state, onVideoProfileSelected)
                 CameraMode.PANORAMA -> PanoramaControlsStrip(
@@ -1203,6 +1243,28 @@ private fun ProControlsPanel(
             valueRange = 2800f..8000f,
             colors = SliderDefaults.colors(thumbColor = LeicaAmber, activeTrackColor = LeicaAmber)
         )
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Zone:", color = LeicaGray, fontSize = 10.sp)
+            listOf("1.2m" to 0.85f, "2m" to 0.65f, "3m" to 0.45f, "∞" to 0.0f).forEach { (label, dist) ->
+                val active = kotlin.math.abs(state.focusDistance - dist) < 0.06f
+                Text(
+                    text = label,
+                    color = if (active) LeicaBlack else LeicaAmber,
+                    fontSize = 10.sp,
+                    fontFamily = FontFamily.Monospace,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(if (active) LeicaAmber else Color.Transparent)
+                        .border(1.dp, LeicaBorder, RoundedCornerShape(4.dp))
+                        .clickable { onFocusChanged(dist) }
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+            }
+        }
         Slider(
             value = state.focusDistance,
             onValueChange = onFocusChanged,
@@ -1242,10 +1304,12 @@ private fun QuickLookStrip(
     onLookSelected: (LeitzLookProfile) -> Unit,
     onApplyRecipe: (CameraRecipe) -> Unit = {},
     onSaveRecipe: (String) -> Unit = {},
-    onManageRecipe: (CameraRecipe) -> Unit = {}
+    onManageRecipe: (CameraRecipe) -> Unit = {},
+    onLookIntensityChange: (Float) -> Unit = {}
 ) {
     var showSaveDialog by remember { mutableStateOf(false) }
     var recipeName by remember { mutableStateOf("") }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1292,6 +1356,26 @@ private fun QuickLookStrip(
         ) {
             Text("+ Recipe", color = LeicaWhite, fontSize = 11.sp)
         }
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            "Look ${(state.settings.lookIntensity * 100).toInt()}%",
+            color = LeicaGray,
+            fontSize = 10.sp,
+            fontFamily = FontFamily.Monospace
+        )
+        Slider(
+            value = state.settings.lookIntensity,
+            onValueChange = onLookIntensityChange,
+            valueRange = 0f..1f,
+            modifier = Modifier.weight(1f).height(22.dp),
+            colors = SliderDefaults.colors(thumbColor = LeicaAmber, activeTrackColor = LeicaAmber)
+        )
+    }
     }
     if (showSaveDialog) {
         AlertDialog(

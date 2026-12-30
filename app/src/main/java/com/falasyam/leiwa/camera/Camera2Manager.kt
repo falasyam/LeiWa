@@ -1019,6 +1019,7 @@ class Camera2Manager(
         vintageSwirlyBokehEnabled: Boolean = false,
         lensDistortionCorrection: Boolean = true,
         monochromFilter: MonochromOpticalFilter = MonochromOpticalFilter.ORANGE,
+        lookIntensity: Float = 1.0f,
         autoStraightenEnabled: Boolean = false,
         horizonAngleDegrees: Float = 0f,
         shutterSoundEnabled: Boolean,
@@ -1034,6 +1035,7 @@ class Camera2Manager(
         }
 
         val location = if (geotaggingEnabled) getLastKnownLocation() else null
+        val sharedTimestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
 
         jpegReader.setOnImageAvailableListener({ reader ->
             val image = reader.acquireNextImage() ?: return@setOnImageAvailableListener
@@ -1062,8 +1064,10 @@ class Camera2Manager(
                 vintageHalationEnabled = vintageHalationEnabled,
                 vintageSwirlyBokehEnabled = vintageSwirlyBokehEnabled,
                 monochromFilter = monochromFilter,
+                lookIntensity = lookIntensity,
                 autoStraightenEnabled = autoStraightenEnabled,
                 horizonAngleDegrees = horizonAngleDegrees,
+                sharedTimestamp = sharedTimestamp,
                 location = location,
                 onSaved = onSaved
             )
@@ -1074,7 +1078,7 @@ class Camera2Manager(
             val chars = characteristics
             val result = latestRawResult
             if (chars != null && result != null) {
-                val rawName = saveDngImage(image, chars, result)
+                val rawName = saveDngImage(image, chars, result, sharedTimestamp)
                 onSaved("RAW Tersimpan: $rawName")
             }
             image.close()
@@ -1224,13 +1228,16 @@ class Camera2Manager(
         vintageHalationEnabled: Boolean = false,
         vintageSwirlyBokehEnabled: Boolean = false,
         monochromFilter: MonochromOpticalFilter = MonochromOpticalFilter.ORANGE,
+        lookIntensity: Float = 1.0f,
         autoStraightenEnabled: Boolean = false,
         horizonAngleDegrees: Float = 0f,
+        sharedTimestamp: String? = null,
         location: Location?,
         onSaved: (String) -> Unit
     ) {
         val decoded = ColorGrading.decodeWithCorrectOrientation(bytes)
         val oriented = if (autoStraightenEnabled) ColorGrading.straightenBitmap(decoded, horizonAngleDegrees) else decoded
+        val effectiveAperture = if (applyBokeh) aperture else lens.maxAperture
         val graded = ColorGrading.applyLeitzLookWithOptionalLut(
             context,
             ColorGrading.cropToAspectRatio(oriented, aspectRatio.ratio),
@@ -1240,7 +1247,9 @@ class Camera2Manager(
             filmGrainEnabled,
             applyToneCurve = toneCurveEnabled,
             applyHalation = vintageHalationEnabled,
-            monochromFilter = monochromFilter
+            monochromFilter = monochromFilter,
+            lookIntensity = lookIntensity,
+            aperture = effectiveAperture
         )
 
         val applyWatermark: (Bitmap, Float) -> Bitmap = { bmp, ap ->
@@ -1300,7 +1309,7 @@ class Camera2Manager(
                 val finalBitmap = if (watermarkEnabled) applyWatermark(bokehBitmap, aperture) else bokehBitmap
                 val thumb = createSquareThumbnail(finalBitmap)
                 mainHandler.post { onThumbnailUpdated(thumb) }
-                val name = writeBitmapToMediaStore(finalBitmap, look, location, exifMeta)
+                val name = writeBitmapToMediaStore(finalBitmap, look, location, exifMeta, sharedTimestamp)
                 onSaved("Potret AI Tersimpan: $name")
             }
         } else {
@@ -1310,7 +1319,7 @@ class Camera2Manager(
             val finalBitmap = if (watermarkEnabled) applyWatermark(baseBitmap, lens.maxAperture) else baseBitmap
             val thumb = createSquareThumbnail(finalBitmap)
             mainHandler.post { onThumbnailUpdated(thumb) }
-            val name = writeBitmapToMediaStore(finalBitmap, look, location, exifMeta)
+            val name = writeBitmapToMediaStore(finalBitmap, look, location, exifMeta, sharedTimestamp)
             onSaved("Tersimpan: $name (${look.displayName})")
         }
     }
@@ -1641,9 +1650,10 @@ class Camera2Manager(
         bitmap: Bitmap,
         look: LeitzLookProfile,
         location: Location?,
-        meta: PhotoExifMetadata? = null
+        meta: PhotoExifMetadata? = null,
+        sharedTimestamp: String? = null
     ): String {
-        val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        val timestamp = sharedTimestamp ?: SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
         val name = "LEICA_${timestamp}.jpg"
         val tempFile = File(context.cacheDir, name)
         tempFile.outputStream().buffered(64 * 1024).use { out ->
@@ -1703,8 +1713,13 @@ class Camera2Manager(
         }
     }
 
-    private fun saveDngImage(image: Image, chars: CameraCharacteristics, result: TotalCaptureResult): String {
-        val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+    private fun saveDngImage(
+        image: Image,
+        chars: CameraCharacteristics,
+        result: TotalCaptureResult,
+        sharedTimestamp: String? = null
+    ): String {
+        val timestamp = sharedTimestamp ?: SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
         val name = "LEICA_${timestamp}.dng"
 
         val values = ContentValues().apply {

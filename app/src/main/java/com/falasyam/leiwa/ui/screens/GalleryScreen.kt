@@ -63,11 +63,23 @@ fun GalleryScreen(onBack: () -> Unit, onEditPhoto: (Uri) -> Unit = {}) {
     var multiSelectMode by remember { mutableStateOf(false) }
     var selectedUris by remember { mutableStateOf<Set<Uri>>(emptySet()) }
     var sheetStatus by remember { mutableStateOf<String?>(null) }
-    val filteredItems = remember(items, selectedFilter) {
+    val prefs = remember { context.getSharedPreferences("leiwa_curation", Context.MODE_PRIVATE) }
+    var ratings by remember {
+        mutableStateOf(
+            prefs.all.mapNotNull { (k, v) -> (v as? Int)?.let { k to it } }.toMap()
+        )
+    }
+    fun setRating(name: String, stars: Int) {
+        val next = stars.coerceIn(0, 3)
+        prefs.edit().putInt(name, next).apply()
+        ratings = ratings + (name to next)
+    }
+    val filteredItems = remember(items, selectedFilter, ratings) {
         when (selectedFilter) {
             "Foto" -> items.filter { !it.isVideo && !it.isRaw }
             "Video" -> items.filter { it.isVideo }
             "RAW" -> items.filter { it.isRaw }
+            "Favorit" -> items.filter { (ratings[it.name] ?: 0) > 0 }
             else -> items
         }
     }
@@ -134,7 +146,7 @@ fun GalleryScreen(onBack: () -> Unit, onEditPhoto: (Uri) -> Unit = {}) {
                         Text("Buat", fontSize = 10.sp, color = LeicaWhite)
                     }
                 }
-                listOf("Semua", "Foto", "Video", "RAW").forEach { tab ->
+                listOf("Semua", "Favorit", "Foto", "Video", "RAW").forEach { tab ->
                     FilterChip(
                         selected = selectedFilter == tab,
                         onClick = { selectedFilter = tab },
@@ -158,8 +170,8 @@ fun GalleryScreen(onBack: () -> Unit, onEditPhoto: (Uri) -> Unit = {}) {
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     itemsIndexed(filteredItems) { index, item ->
-                    val isSelectedForSheet = selectedUris.contains(item.uri)
-                        MediaThumb(item = item, onClick = { selectedIndex = index })
+                        val stars = ratings[item.name] ?: 0
+                        MediaThumb(item = item, stars = stars, onClick = { selectedIndex = index })
                     }
                 }
             }
@@ -179,7 +191,7 @@ fun GalleryScreen(onBack: () -> Unit, onEditPhoto: (Uri) -> Unit = {}) {
                             state = pagerState,
                             modifier = Modifier.fillMaxSize()
                         ) { page ->
-                            val item = items[page]
+                            val item = filteredItems[page]
                             if (item.isVideo) {
                                 ExoVideoPlayerView(uri = item.uri)
                             } else {
@@ -192,29 +204,30 @@ fun GalleryScreen(onBack: () -> Unit, onEditPhoto: (Uri) -> Unit = {}) {
                             modifier = Modifier
                                 .align(Alignment.TopCenter)
                                 .fillMaxWidth()
-                                .padding(12.dp),
+                                .background(Color.Black.copy(alpha = 0.65f))
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                "${pagerState.currentPage + 1} / ${items.size} • ${currentItem.name}",
+                                "${pagerState.currentPage + 1} / ${filteredItems.size} • ${currentItem.name}",
                                 color = LeicaWhite,
-                                fontSize = 12.sp
+                                fontSize = 12.sp,
+                                modifier = Modifier.weight(1f)
                             )
                             IconButton(onClick = { selectedIndex = null }) {
                                 Icon(Icons.Default.Close, contentDescription = "Tutup", tint = LeicaWhite)
                             }
                         }
 
-                            // Elegant Leica-style EXIF Strip at bottom of preview
-                        Surface(
-                            color = Color.Black.copy(alpha = 0.72f),
+                        // Bottom Stacked Container (EXIF strip above Action Bar — no overlap)
+                        Column(
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
                                 .fillMaxWidth()
-                                .padding(bottom = 12.dp, start = 16.dp, end = 16.dp),
-                            shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp)
+                                .background(Color.Black.copy(alpha = 0.80f))
                         ) {
+                            // EXIF Strip
                             val exifStripText by produceState("Membaca EXIF...", currentItem.uri) {
                                 value = withContext(Dispatchers.IO) { readExifStrip(context, currentItem) }
                             }
@@ -222,42 +235,61 @@ fun GalleryScreen(onBack: () -> Unit, onEditPhoto: (Uri) -> Unit = {}) {
                                 text = exifStripText,
                                 color = LeicaAmber,
                                 fontSize = 11.sp,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 8.dp)
                             )
-                        }
-                    // Bottom Action Bar
-                        Row(
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .fillMaxWidth()
-                                .background(Color.Black.copy(alpha = 0.72f))
-                                .padding(vertical = 12.dp, horizontal = 24.dp),
-                            horizontalArrangement = Arrangement.SpaceEvenly
-                        ) {
-                            if (!currentItem.isVideo) {
+                            HorizontalDivider(color = LeicaBorder)
+                            // Action Bar + Star Curation (0..3 stars)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 8.dp, horizontal = 12.dp),
+                                horizontalArrangement = Arrangement.SpaceEvenly,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                val currentStars = ratings[currentItem.name] ?: 0
+                                IconButton(onClick = { setRating(currentItem.name, (currentStars + 1) % 4) }) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            if (currentStars > 0) Icons.Default.Star else Icons.Default.StarBorder,
+                                            contentDescription = "Favorit",
+                                            tint = if (currentStars > 0) LeicaAmber else LeicaGray
+                                        )
+                                        if (currentStars > 0) {
+                                            Text("$currentStars", color = LeicaAmber, fontSize = 10.sp)
+                                        }
+                                    }
+                                }
+                                if (!currentItem.isVideo) {
+                                    IconButton(onClick = {
+                                        exifSummary = readExifInfo(context, currentItem.uri, currentItem.name)
+                                        showExifDialog = true
+                                    }) {
+                                        Icon(Icons.Default.Info, contentDescription = "EXIF", tint = LeicaWhite)
+                                    }
+                                }
+                                if (!currentItem.isVideo && !currentItem.isRaw) {
+                                    IconButton(onClick = { onEditPhoto(currentItem.uri) }) {
+                                        Icon(Icons.Default.Edit, contentDescription = "Quick Darkroom", tint = LeicaAmber)
+                                    }
+                                }
+                                IconButton(onClick = { shareMedia(context, currentItem) }) {
+                                    Icon(Icons.Default.Share, contentDescription = "Bagikan", tint = LeicaWhite)
+                                }
                                 IconButton(onClick = {
-                                    exifSummary = readExifInfo(context, currentItem.uri, currentItem.name)
-                                    showExifDialog = true
+                                    try {
+                                        // Delete item and any paired RAW/JPEG sharing the exact same timestamp base name
+                                        val base = currentItem.name.substringBeforeLast(".")
+                                        items.filter { it.name.substringBeforeLast(".") == base }.forEach { paired ->
+                                            try { context.contentResolver.delete(paired.uri, null, null) } catch (_: Exception) {}
+                                        }
+                                        selectedIndex = null
+                                        refreshGallery()
+                                    } catch (_: Exception) {}
                                 }) {
-                                    Icon(Icons.Default.Info, contentDescription = "EXIF", tint = LeicaWhite)
+                                    Icon(Icons.Default.Delete, contentDescription = "Hapus", tint = LeicaRed)
                                 }
-                            }
-                            if (!currentItem.isVideo && !currentItem.isRaw) {
-                                IconButton(onClick = { onEditPhoto(currentItem.uri) }) {
-                                    Icon(Icons.Default.Edit, contentDescription = "Quick Darkroom", tint = LeicaAmber)
-                                }
-                            }
-                            IconButton(onClick = { shareMedia(context, currentItem) }) {
-                                Icon(Icons.Default.Share, contentDescription = "Bagikan", tint = LeicaWhite)
-                            }
-                            IconButton(onClick = {
-                                try {
-                                    context.contentResolver.delete(currentItem.uri, null, null)
-                                    selectedIndex = null
-                                    refreshGallery()
-                                } catch (_: Exception) {}
-                            }) {
-                                Icon(Icons.Default.Delete, contentDescription = "Hapus", tint = LeicaRed)
                             }
                         }
                     }
@@ -283,7 +315,7 @@ fun GalleryScreen(onBack: () -> Unit, onEditPhoto: (Uri) -> Unit = {}) {
 }
 
 @Composable
-private fun MediaThumb(item: MediaItem, onClick: () -> Unit) {
+private fun MediaThumb(item: MediaItem, stars: Int = 0, onClick: () -> Unit) {
     val context = LocalContext.current
     val bitmap by produceState<android.graphics.Bitmap?>(null, item.uri) {
         if (!item.isVideo) {
@@ -333,6 +365,9 @@ private fun MediaThumb(item: MediaItem, onClick: () -> Unit) {
                     )
                 }
             }
+        }
+        if (stars > 0) {
+            BadgeTag("★".repeat(stars), LeicaAmber, Modifier.align(Alignment.TopStart))
         }
     }
 }

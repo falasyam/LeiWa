@@ -113,6 +113,47 @@ object ColorGrading {
                     )
                 }
             }
+            LeitzLookProfile.BLEACH_BYPASS -> {
+                // Cinematic Bleach Bypass: desaturated, crisp metallic mid-tones & deep shadows
+                ColorMatrix().apply { setSaturation(0.48f) }.also {
+                    it.postConcat(
+                        ColorMatrix(
+                            floatArrayOf(
+                                1.32f, 0f, 0f, 0f, -38f,
+                                0f, 1.32f, 0f, 0f, -38f,
+                                0f, 0f, 1.30f, 0f, -34f,
+                                0f, 0f, 0f, 1f, 0f
+                            )
+                        )
+                    )
+                }
+            }
+            LeitzLookProfile.TEAL_BRASS -> {
+                // Teal & Brass: cool teal shadow separation with warm brass highlights
+                ColorMatrix().apply { setSaturation(1.06f) }.also {
+                    it.postConcat(
+                        ColorMatrix(
+                            floatArrayOf(
+                                1.18f, 0f, 0f, 0f, -18f,
+                                0f, 1.14f, 0f, 0f, -12f,
+                                0f, 0f, 1.08f, 0f, -4f,
+                                0f, 0f, 0f, 1f, 0f
+                            )
+                        )
+                    )
+                }
+            }
+            LeitzLookProfile.CLASSIC_SEPIA -> {
+                // Classic warm darkroom sepia tone
+                ColorMatrix(
+                    floatArrayOf(
+                        0.45f, 0.50f, 0.15f, 0f, 8f,
+                        0.38f, 0.44f, 0.14f, 0f, -2f,
+                        0.28f, 0.34f, 0.11f, 0f, -14f,
+                        0f, 0f, 0f, 1f, 0f
+                    )
+                )
+            }
             LeitzLookProfile.L_LOG -> {
                 // Flat L-Log profile with lifted blacks and gentle highlight roll-off
                 ColorMatrix().apply { setSaturation(0.65f) }.also {
@@ -256,13 +297,15 @@ object ColorGrading {
         applyGrain: Boolean = false,
         applyToneCurve: Boolean = true,
         applyHalation: Boolean = false,
-        monochromFilter: MonochromOpticalFilter = MonochromOpticalFilter.ORANGE
+        monochromFilter: MonochromOpticalFilter = MonochromOpticalFilter.ORANGE,
+        lookIntensity: Float = 1.0f,
+        aperture: Float = 2.0f
     ): Bitmap {
         val base = if (!customLutUri.isNullOrBlank()) {
             val lut = CubeLutParser.parseFromUri(context, customLutUri)
             if (lut != null) CubeLutParser.applyLutToBitmap(source, lut) else source
         } else source
-        return applyLeitzLook(base, look, applyVignette, applyGrain, applyToneCurve, applyHalation, monochromFilter)
+        return applyLeitzLook(base, look, applyVignette, applyGrain, applyToneCurve, applyHalation, monochromFilter, lookIntensity, aperture)
     }
 
     fun applyLeitzLook(
@@ -272,7 +315,9 @@ object ColorGrading {
         applyGrain: Boolean = false,
         applyToneCurve: Boolean = true,
         applyHalation: Boolean = false,
-        monochromFilter: MonochromOpticalFilter = MonochromOpticalFilter.ORANGE
+        monochromFilter: MonochromOpticalFilter = MonochromOpticalFilter.ORANGE,
+        lookIntensity: Float = 1.0f,
+        aperture: Float = 2.0f
     ): Bitmap {
         val output = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(output)
@@ -330,14 +375,51 @@ object ColorGrading {
             if (upscaled != output) upscaled.recycle()
         }
 
+        // Subtle vintage micro chromatic aberration / edge lens glow for wide apertures (f/0.95 - f/1.4)
+        if (aperture <= 1.45f) {
+            val caAlpha = ((1.55f - aperture) / 0.6f).coerceIn(0f, 1f)
+            val shift = (minOf(source.width, source.height) * 0.0022f * caAlpha).coerceAtLeast(1f)
+            val redShift = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                colorFilter = ColorMatrixColorFilter(
+                    ColorMatrix(
+                        floatArrayOf(
+                            1f, 0f, 0f, 0f, 0f,
+                            0f, 0f, 0f, 0f, 0f,
+                            0f, 0f, 0f, 0f, 0f,
+                            0f, 0f, 0f, 0.08f * caAlpha, 0f
+                        )
+                    )
+                )
+                xfermode = PorterDuffXfermode(PorterDuff.Mode.SCREEN)
+            }
+            val blueShift = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                colorFilter = ColorMatrixColorFilter(
+                    ColorMatrix(
+                        floatArrayOf(
+                            0f, 0f, 0f, 0f, 0f,
+                            0f, 0f, 0f, 0f, 0f,
+                            0f, 0f, 1f, 0f, 0f,
+                            0f, 0f, 0f, 0.08f * caAlpha, 0f
+                        )
+                    )
+                )
+                xfermode = PorterDuffXfermode(PorterDuff.Mode.SCREEN)
+            }
+            canvas.drawBitmap(output, shift, 0f, redShift)
+            canvas.drawBitmap(output, -shift, 0f, blueShift)
+        }
+
         if (applyVignette) {
+            // Optical vignetting scales naturally with aperture (stronger wide open, softer stopped down)
+            val apFactor = ((8.0f - aperture.coerceIn(0.95f, 8.0f)) / 7.05f).coerceIn(0.25f, 1.0f)
+            val vigAlpha = (45 + (apFactor * 95f).toInt()).coerceIn(40, 145)
             val cx = source.width / 2f
             val cy = source.height / 2f
             val radius = maxOf(source.width, source.height) * 0.72f
             val vignette = RadialGradient(
                 cx, cy, radius,
-                intArrayOf(Color.TRANSPARENT, Color.TRANSPARENT, Color.argb(115, 0, 0, 0)),
-                floatArrayOf(0f, 0.58f, 1f),
+                intArrayOf(Color.TRANSPARENT, Color.TRANSPARENT, Color.argb(vigAlpha, 0, 0, 0)),
+                floatArrayOf(0f, 0.50f + (1f - apFactor) * 0.14f, 1f),
                 Shader.TileMode.CLAMP
             )
             val vPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = vignette }
@@ -363,6 +445,15 @@ object ColorGrading {
             canvas.drawPoints(darkPts, gPaint)
         }
 
+        val clampedIntensity = lookIntensity.coerceIn(0f, 1f)
+        if (clampedIntensity < 0.99f) {
+            val blended = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
+            val bCanvas = Canvas(blended)
+            bCanvas.drawBitmap(source, 0f, 0f, null)
+            bCanvas.drawBitmap(output, 0f, 0f, Paint(Paint.ANTI_ALIAS_FLAG).apply { alpha = (clampedIntensity * 255f).toInt() })
+            output.recycle()
+            return blended
+        }
         return output
     }
 
