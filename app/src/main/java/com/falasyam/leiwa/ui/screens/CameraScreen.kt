@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.RenderEffect
 import android.os.Build
+import android.view.OrientationEventListener
 import android.view.TextureView
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.RepeatMode
@@ -19,7 +20,9 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import com.falasyam.leiwa.camera.ColorGrading
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -114,6 +117,30 @@ fun CameraScreen(
     onBokehSignatureChange: (LeicaBokehSignature) -> Unit = {}
 ) {
     val haptics = LocalHapticFeedback.current
+    val context = LocalContext.current
+    var deviceUiRotation by remember { mutableStateOf(0f) }
+    val animatedUiRotation by animateFloatAsState(
+        targetValue = deviceUiRotation,
+        animationSpec = tween(durationMillis = 220),
+        label = "uiIconRotation"
+    )
+    DisposableEffect(context) {
+        val listener = object : OrientationEventListener(context) {
+            override fun onOrientationChanged(orientation: Int) {
+                if (orientation == ORIENTATION_UNKNOWN) return
+                val snapped = ((orientation + 45) / 90 * 90) % 360
+                deviceUiRotation = when (snapped) {
+                    90 -> -90f
+                    180 -> 180f
+                    270 -> 90f
+                    else -> 0f
+                }
+            }
+        }
+        if (listener.canDetectOrientation()) listener.enable()
+        onDispose { listener.disable() }
+    }
+    val isDeviceLandscape = kotlin.math.abs(deviceUiRotation) == 90f
     var managingRecipe by remember { mutableStateOf<CameraRecipe?>(null) }
     var renameDraft by remember { mutableStateOf("") }
     var showAspectMenu by remember { mutableStateOf(false) }
@@ -225,14 +252,17 @@ fun CameraScreen(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box {
                     Text(
-                        text = state.settings.aspectRatio.label.split(" ").first(),
+                        text = if (state.currentMode == CameraMode.VIDEO) {
+                            if (isDeviceLandscape) "16:9" else "9:16"
+                        } else state.settings.aspectRatio.label.split(" ").first(),
                         color = LeicaAmber,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier
+                            .graphicsLayer { rotationZ = animatedUiRotation }
                             .clip(RoundedCornerShape(4.dp))
                             .border(1.dp, LeicaBorder, RoundedCornerShape(4.dp))
-                            .clickable { showAspectMenu = true }
+                            .clickable(enabled = state.currentMode != CameraMode.VIDEO) { showAspectMenu = true }
                             .padding(horizontal = 6.dp, vertical = 3.dp)
                     )
                     DropdownMenu(
@@ -261,7 +291,7 @@ fun CameraScreen(
                 IconButton(onClick = {
                     if (state.settings.hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onCycleTimer()
-                }, modifier = Modifier.size(36.dp)) {
+                }, modifier = Modifier.size(36.dp).graphicsLayer { rotationZ = animatedUiRotation }) {
                     Icon(
                         imageVector = Icons.Default.Timer,
                         contentDescription = "Timer",
@@ -271,14 +301,14 @@ fun CameraScreen(
                 if (state.selfTimer != SelfTimerOption.OFF) {
                     Text(state.selfTimer.label, color = LeicaAmber, fontSize = 10.sp)
                 }
-                IconButton(onClick = onToggleFlash, modifier = Modifier.size(36.dp)) {
+                IconButton(onClick = onToggleFlash, modifier = Modifier.size(36.dp).graphicsLayer { rotationZ = animatedUiRotation }) {
                     Icon(
                         imageVector = if (state.flashEnabled) Icons.Default.FlashOn else Icons.Default.FlashOff,
                         contentDescription = "Flash",
                         tint = if (state.flashEnabled) LeicaAmber else LeicaWhite
                     )
                 }
-                IconButton(onClick = onOpenSettings, modifier = Modifier.size(36.dp)) {
+                IconButton(onClick = onOpenSettings, modifier = Modifier.size(36.dp).graphicsLayer { rotationZ = animatedUiRotation }) {
                     Icon(
                         imageVector = Icons.Default.Settings,
                         contentDescription = "Pengaturan",
@@ -576,6 +606,47 @@ fun CameraScreen(
                         drawLine(levelColor, Offset(cx + 18.dp.toPx(), cy), Offset(cx + 80.dp.toPx(), cy), strokeWidth = 2.5f)
                     }
                     drawCircle(levelColor, radius = 3.dp.toPx(), center = Offset(cx, cy))
+                }
+            }
+
+            // Exact Aspect Ratio Crop Mask (matches saved Photo aspectRatio or active Video resolution ratio)
+            if (state.currentMode != CameraMode.PANORAMA && !state.settings.leicaMdModeEnabled) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val rawRatio = if (state.currentMode == CameraMode.VIDEO) {
+                        val vw = state.settings.selectedVideoWidth.toFloat().coerceAtLeast(1f)
+                        val vh = state.settings.selectedVideoHeight.toFloat().coerceAtLeast(1f)
+                        vw / vh
+                    } else {
+                        state.settings.aspectRatio.ratio
+                    }
+                    // Adapt portrait vs landscape framing to match physical device orientation
+                    val targetRatio = when {
+                        rawRatio == 1f -> 1f
+                        isDeviceLandscape -> maxOf(rawRatio, 1f / rawRatio)
+                        else -> minOf(rawRatio, 1f / rawRatio)
+                    }
+                    val viewRatio = size.width / size.height.coerceAtLeast(1f)
+                    val maskColor = Color.Black.copy(alpha = 0.88f)
+                    val borderColor = Color.White.copy(alpha = 0.24f)
+                    val strokeW = 1.dp.toPx()
+
+                    if (targetRatio > viewRatio + 0.01f) {
+                        // Letterbox top & bottom
+                        val frameH = size.width / targetRatio
+                        val barH = ((size.height - frameH) / 2f).coerceAtLeast(0f)
+                        drawRect(maskColor, Offset(0f, 0f), Size(size.width, barH))
+                        drawRect(maskColor, Offset(0f, size.height - barH), Size(size.width, barH))
+                        drawLine(borderColor, Offset(0f, barH), Offset(size.width, barH), strokeWidth = strokeW)
+                        drawLine(borderColor, Offset(0f, size.height - barH), Offset(size.width, size.height - barH), strokeWidth = strokeW)
+                    } else if (targetRatio < viewRatio - 0.01f) {
+                        // Pillarbox left & right
+                        val frameW = size.height * targetRatio
+                        val barW = ((size.width - frameW) / 2f).coerceAtLeast(0f)
+                        drawRect(maskColor, Offset(0f, 0f), Size(barW, size.height))
+                        drawRect(maskColor, Offset(size.width - barW, 0f), Size(barW, size.height))
+                        drawLine(borderColor, Offset(barW, 0f), Offset(barW, size.height), strokeWidth = strokeW)
+                        drawLine(borderColor, Offset(size.width - barW, 0f), Offset(size.width - barW, size.height), strokeWidth = strokeW)
+                    }
                 }
             }
 
@@ -1326,6 +1397,7 @@ fun CameraScreen(
                 Box(
                     modifier = Modifier
                         .size(48.dp)
+                        .graphicsLayer { rotationZ = animatedUiRotation }
                         .clip(RoundedCornerShape(8.dp))
                         .background(LeicaSurfaceVariant)
                         .border(1.dp, LeicaBorder, RoundedCornerShape(8.dp))
@@ -1395,6 +1467,7 @@ fun CameraScreen(
 
                 Box(
                     modifier = Modifier
+                        .graphicsLayer { rotationZ = animatedUiRotation }
                         .clip(RoundedCornerShape(8.dp))
                         .background(LeicaSurfaceVariant)
                         .border(1.dp, LeicaBorder, RoundedCornerShape(8.dp))
