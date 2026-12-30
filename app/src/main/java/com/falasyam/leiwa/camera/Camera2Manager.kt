@@ -1710,85 +1710,89 @@ class Camera2Manager(
                 }
                 val blurFactor = (((8.0f - aperture) / 7.05f) * sigScale).coerceIn(0.08f, 1.0f)
 
+                // Downsample ML Kit mask immediately on read so we never allocate a 43 MB+ FloatArray
+                val maxMaskDim = 768f
+                val mScale = (maxMaskDim / maxOf(w, h).toFloat()).coerceAtMost(1.0f)
+                val mw = (w * mScale).toInt().coerceAtLeast(32)
+                val mh = (h * mScale).toInt().coerceAtLeast(32)
                 val subjectMask = rawMask?.let { buf ->
-                    FloatArray(w * h) { buf.get(it).coerceIn(0f, 1f) }
+                    val arr = FloatArray(mw * mh)
+                    for (my in 0 until mh) {
+                        val sy = ((my.toFloat() / mh) * (h - 1)).toInt().coerceIn(0, h - 1)
+                        val sOff = sy * w
+                        val dOff = my * mw
+                        for (mx in 0 until mw) {
+                            val sx = ((mx.toFloat() / mw) * (w - 1)).toInt().coerceIn(0, w - 1)
+                            arr[dOff + mx] = buf.get(sOff + sx).coerceIn(0f, 1f)
+                        }
+                    }
+                    arr
                 }
 
-                // Pro Path: On-device MiDaS Depth Map + Guided Filter + 3-tier CoC Disc Bokeh
-                val depthMap = depthEstimator.estimateDepth(source)
-                if (depthMap != null) {
-                    val lightBlur = createCreamyBokehBackground(source, (blurFactor * 0.38f).coerceIn(0.08f, 1.0f))
-                    val medBlur = createCreamyBokehBackground(source, (blurFactor * 0.72f).coerceIn(0.12f, 1.0f))
-                    val strongBase = createCreamyBokehBackground(source, blurFactor)
-                    val strongBlur = if (swirlyBokeh) {
-                        applyOpticalSwirl(strongBase, strength = 0.55f + blurFactor * 0.35f)
-                    } else strongBase
+                // Move heavy MiDaS + Guided Filter + Bokeh rendering off the main thread
+                val runner: () -> Unit = {
+                    try {
+                        val depthMap = depthEstimator.estimateDepth(source)
+                        if (depthMap != null) {
+                            val lightBlur = createCreamyBokehBackground(source, (blurFactor * 0.38f).coerceIn(0.08f, 1.0f))
+                            val medBlur = createCreamyBokehBackground(source, (blurFactor * 0.72f).coerceIn(0.12f, 1.0f))
+                            val strongBase = createCreamyBokehBackground(source, blurFactor)
+                            val strongBlur = if (swirlyBokeh) {
+                                applyOpticalSwirl(strongBase, strength = 0.55f + blurFactor * 0.35f)
+                            } else strongBase
 
-                    val out = DepthBokehRenderer.renderDepthBokeh(
-                        source = source,
-                        depthMap = depthMap,
-                        subjectMask = subjectMask,
-                        blurFactor = blurFactor,
-                        lightBlur = lightBlur,
-                        medBlur = medBlur,
-                        strongBlur = strongBlur
-                    )
-                    lightBlur.recycle()
-                    medBlur.recycle()
-                    if (strongBlur !== strongBase) strongBase.recycle()
-                    strongBlur.recycle()
-                    onComplete(out)
-                    return@addOnSuccessListener
-                }
-
-                // Fallback Path: ML Kit Subject Mask refined with edge-aware RGB Guided Filter
-                if (subjectMask == null) {
-                    onComplete(applyRadialBokehFallback(source, aperture, swirlyBokeh))
-                    return@addOnSuccessListener
-                }
-
-                val creamyBg = createCreamyBokehBackground(source, blurFactor)
-                val blurred = if (swirlyBokeh) {
-                    applyOpticalSwirl(creamyBg, strength = 0.55f + blurFactor * 0.35f)
-                } else {
-                    creamyBg
-                }
-                val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-                val srcPixels = IntArray(w * h)
-                val blurPixels = IntArray(w * h)
-                source.getPixels(srcPixels, 0, w, 0, 0, w, h)
-                blurred.getPixels(blurPixels, 0, w, 0, 0, w, h)
-                val refinedMask = DepthBokehRenderer.applyGuidedFilter(srcPixels, subjectMask, w, h, radius = 3, eps = 0.006f)
-                val outPixels = IntArray(w * h)
-
-                for (i in 0 until w * h) {
-                    val conf = refinedMask[i]
-                    if (conf > 0.78f) {
-                        outPixels[i] = srcPixels[i]
-                    } else if (conf < 0.28f) {
-                        outPixels[i] = blurPixels[i]
-                    } else {
-                        val lin = (conf - 0.28f) / 0.50f
-                        val t = lin * lin * (3f - 2f * lin)
-                        val sR = (srcPixels[i] shr 16) and 0xFF
-                        val sG = (srcPixels[i] shr 8) and 0xFF
-                        val sB = srcPixels[i] and 0xFF
-                        val bR = (blurPixels[i] shr 16) and 0xFF
-                        val bG = (blurPixels[i] shr 8) and 0xFF
-                        val bB = blurPixels[i] and 0xFF
-                        val r = (sR * t + bR * (1f - t)).toInt()
-                        val g = (sG * t + bG * (1f - t)).toInt()
-                        val b = (sB * t + bB * (1f - t)).toInt()
-                        outPixels[i] = Color.rgb(r, g, b)
+                            val out = DepthBokehRenderer.renderDepthBokeh(
+                                source = source,
+                                depthMap = depthMap,
+                                subjectMask = subjectMask,
+                                subjectMaskW = mw,
+                                subjectMaskH = mh,
+                                blurFactor = blurFactor,
+                                lightBlur = lightBlur,
+                                medBlur = medBlur,
+                                strongBlur = strongBlur
+                            )
+                            lightBlur.recycle()
+                            medBlur.recycle()
+                            if (strongBlur !== strongBase) strongBase.recycle()
+                            strongBlur.recycle()
+                            onComplete(out)
+                        } else if (subjectMask == null) {
+                            onComplete(applyRadialBokehFallback(source, aperture, swirlyBokeh))
+                        } else {
+                            val creamyBg = createCreamyBokehBackground(source, blurFactor)
+                            val blurred = if (swirlyBokeh) {
+                                applyOpticalSwirl(creamyBg, strength = 0.55f + blurFactor * 0.35f)
+                            } else creamyBg
+                            val out = DepthBokehRenderer.renderMaskBokeh(
+                                source = source,
+                                blurred = blurred,
+                                subjectMask = subjectMask,
+                                subjectMaskW = mw,
+                                subjectMaskH = mh
+                            )
+                            if (blurred !== creamyBg) creamyBg.recycle()
+                            blurred.recycle()
+                            onComplete(out)
+                        }
+                    } catch (_: OutOfMemoryError) {
+                        System.gc()
+                        onComplete(source)
+                    } catch (_: Exception) {
+                        onComplete(applyRadialBokehFallback(source, aperture, swirlyBokeh))
                     }
                 }
-                out.setPixels(outPixels, 0, w, 0, 0, w, h)
-                if (blurred !== creamyBg) creamyBg.recycle()
-                blurred.recycle()
-                onComplete(out)
+                val bg = backgroundHandler
+                if (bg != null) {
+                    bg.post(runner)
+                } else {
+                    Thread(runner, "BokehWorker").start()
+                }
             }
             .addOnFailureListener {
-                onComplete(applyRadialBokehFallback(source, aperture, swirlyBokeh))
+                val bg = backgroundHandler
+                val fallback = { onComplete(applyRadialBokehFallback(source, aperture, swirlyBokeh)) }
+                if (bg != null) bg.post(fallback) else Thread(fallback, "BokehFallback").start()
             }
     }
 

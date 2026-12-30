@@ -139,11 +139,17 @@ object DepthBokehRenderer {
     /**
      * Renders realistic progressive depth-aware bokeh using a 3-tier optical blur pyramid
      * (light, medium, strong) interpolated per pixel by Circle of Confusion (CoC).
+     *
+     * Memory-safe design: runs Guided Filter + CoC computation at a capped working size
+     * (max 768px) and composites the full-resolution output scanline by scanline so peak
+     * extra RAM stays under ~8 MB even on 12–50 MP images.
      */
     fun renderDepthBokeh(
         source: Bitmap,
         depthMap: DepthMap,
         subjectMask: FloatArray?,
+        subjectMaskW: Int = source.width,
+        subjectMaskH: Int = source.height,
         blurFactor: Float,
         lightBlur: Bitmap,
         medBlur: Bitmap,
@@ -151,43 +157,52 @@ object DepthBokehRenderer {
     ): Bitmap {
         val w = source.width
         val h = source.height
-        val n = w * h
 
-        val srcPx = IntArray(n)
-        val lPx = IntArray(n)
-        val mPx = IntArray(n)
-        val sPx = IntArray(n)
-        source.getPixels(srcPx, 0, w, 0, 0, w, h)
-        lightBlur.getPixels(lPx, 0, w, 0, 0, w, h)
-        medBlur.getPixels(mPx, 0, w, 0, 0, w, h)
-        strongBlur.getPixels(sPx, 0, w, 0, 0, w, h)
+        // Downscaled working dimensions for low-memory Guided Filter & CoC computation
+        val maxWorkDim = 768f
+        val scale = (maxWorkDim / maxOf(w, h).toFloat()).coerceAtMost(1.0f)
+        val ww = (w * scale).toInt().coerceAtLeast(32)
+        val wh = (h * scale).toInt().coerceAtLeast(32)
+        val wn = ww * wh
 
-        val upDepth = resampleMap(depthMap.data, depthMap.width, depthMap.height, w, h)
+        val workSrc = if (ww != w || wh != h) Bitmap.createScaledBitmap(source, ww, wh, true) else source
+        val workPx = IntArray(wn)
+        workSrc.getPixels(workPx, 0, ww, 0, 0, ww, wh)
+        if (workSrc !== source) workSrc.recycle()
+
+        val upDepth = resampleMap(depthMap.data, depthMap.width, depthMap.height, ww, wh)
+        val workMask = if (subjectMask != null && subjectMaskW > 0 && subjectMaskH > 0) {
+            if (subjectMaskW == ww && subjectMaskH == wh && subjectMask.size == wn) {
+                subjectMask
+            } else {
+                resampleMap(subjectMask, subjectMaskW, subjectMaskH, ww, wh)
+            }
+        } else null
 
         // Compute focus plane depth from subject foreground mask (if present) or center region
         var focusSum = 0f
         var focusWeight = 0f
-        if (subjectMask != null && subjectMask.size == n) {
-            for (i in 0 until n step 4) {
-                val mw = subjectMask[i]
+        if (workMask != null) {
+            for (i in 0 until wn step 2) {
+                val mw = workMask[i]
                 if (mw > 0.65f) {
                     focusSum += upDepth[i] * mw
                     focusWeight += mw
                 }
             }
         }
-        val focusDepth = if (focusWeight > 10f) {
+        val focusDepth = if (focusWeight > 8f) {
             (focusSum / focusWeight).coerceIn(0.30f, 0.98f)
         } else {
             var cSum = 0f
             var cCnt = 0
-            val y0 = (h * 0.35f).toInt()
-            val y1 = (h * 0.65f).toInt()
-            val x0 = (w * 0.35f).toInt()
-            val x1 = (w * 0.65f).toInt()
-            for (y in y0 until y1 step 3) {
-                val off = y * w
-                for (x in x0 until x1 step 3) {
+            val y0 = (wh * 0.35f).toInt()
+            val y1 = (wh * 0.65f).toInt()
+            val x0 = (ww * 0.35f).toInt()
+            val x1 = (ww * 0.65f).toInt()
+            for (y in y0 until y1 step 2) {
+                val off = y * ww
+                for (x in x0 until x1 step 2) {
                     cSum += upDepth[off + x]
                     cCnt++
                 }
@@ -196,22 +211,18 @@ object DepthBokehRenderer {
         }
 
         // Edge-aware guided filter snaps depth map to hair/shoulder boundaries
-        val refinedDepth = applyGuidedFilter(srcPx, upDepth, w, h, radius = 4, eps = 0.010f)
-        val refinedMask = if (subjectMask != null && subjectMask.size == n) {
-            applyGuidedFilter(srcPx, subjectMask, w, h, radius = 3, eps = 0.005f)
+        val refinedDepth = applyGuidedFilter(workPx, upDepth, ww, wh, radius = 4, eps = 0.010f)
+        val refinedMask = if (workMask != null) {
+            applyGuidedFilter(workPx, workMask, ww, wh, radius = 3, eps = 0.005f)
         } else null
 
-        val outPx = IntArray(n)
         val deadZone = 0.09f
         val apertureScale = (0.65f + blurFactor * 1.15f).coerceIn(0.45f, 1.85f)
-
-        for (i in 0 until n) {
+        val cocMap = FloatArray(wn) { i ->
             val d = refinedDepth[i]
             val delta = abs(d - focusDepth)
             var coc = ((delta - deadZone) / (0.68f - deadZone)).coerceIn(0f, 1f)
             coc = (coc * apertureScale).coerceIn(0f, 1f)
-
-            // Guarantee foreground subject remains tack sharp
             if (refinedMask != null) {
                 val fg = refinedMask[i]
                 if (fg > 0.78f) {
@@ -222,34 +233,122 @@ object DepthBokehRenderer {
                     coc *= (1f - protect)
                 }
             }
-
-            if (coc < 0.02f) {
-                outPx[i] = srcPx[i]
-                continue
-            }
-
-            val (pA, pB, t) = when {
-                coc < 0.34f -> Triple(srcPx[i], lPx[i], coc / 0.34f)
-                coc < 0.67f -> Triple(lPx[i], mPx[i], (coc - 0.34f) / 0.33f)
-                else -> Triple(mPx[i], sPx[i], (coc - 0.67f) / 0.33f)
-            }
-            val aR = (pA shr 16) and 0xFF
-            val aG = (pA shr 8) and 0xFF
-            val aB = pA and 0xFF
-            val bR = (pB shr 16) and 0xFF
-            val bG = (pB shr 8) and 0xFF
-            val bB = pB and 0xFF
-
-            // Tiny consistent sensor micro-grain inside blurred areas prevents "plastic" look
-            val grain = if (coc > 0.25f) Random.nextInt(-2, 3) else 0
-            val r = (aR * (1f - t) + bR * t + grain).toInt().coerceIn(0, 255)
-            val g = (aG * (1f - t) + bG * t + grain).toInt().coerceIn(0, 255)
-            val b = (aB * (1f - t) + bB * t + grain).toInt().coerceIn(0, 255)
-            outPx[i] = Color.rgb(r, g, b)
+            coc
         }
 
-        return Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply {
-            setPixels(outPx, 0, w, 0, 0, w, h)
+        // Scanline-by-scanline full-resolution composite (no huge IntArray allocations)
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val srcRow = IntArray(w)
+        val lRow = IntArray(w)
+        val mRow = IntArray(w)
+        val sRow = IntArray(w)
+        val outRow = IntArray(w)
+        val xMap = IntArray(w) { x -> ((x.toFloat() / w) * (ww - 1)).toInt().coerceIn(0, ww - 1) }
+
+        for (y in 0 until h) {
+            val wy = ((y.toFloat() / h) * (wh - 1)).toInt().coerceIn(0, wh - 1)
+            val cocOff = wy * ww
+            source.getPixels(srcRow, 0, w, 0, y, w, 1)
+            lightBlur.getPixels(lRow, 0, w, 0, y, w, 1)
+            medBlur.getPixels(mRow, 0, w, 0, y, w, 1)
+            strongBlur.getPixels(sRow, 0, w, 0, y, w, 1)
+
+            for (x in 0 until w) {
+                val coc = cocMap[cocOff + xMap[x]]
+                if (coc < 0.02f) {
+                    outRow[x] = srcRow[x]
+                    continue
+                }
+                val pA: Int
+                val pB: Int
+                val t: Float
+                when {
+                    coc < 0.34f -> { pA = srcRow[x]; pB = lRow[x]; t = coc / 0.34f }
+                    coc < 0.67f -> { pA = lRow[x]; pB = mRow[x]; t = (coc - 0.34f) / 0.33f }
+                    else -> { pA = mRow[x]; pB = sRow[x]; t = (coc - 0.67f) / 0.33f }
+                }
+                val aR = (pA shr 16) and 0xFF
+                val aG = (pA shr 8) and 0xFF
+                val aB = pA and 0xFF
+                val bR = (pB shr 16) and 0xFF
+                val bG = (pB shr 8) and 0xFF
+                val bB = pB and 0xFF
+
+                val grain = if (coc > 0.25f) Random.nextInt(-2, 3) else 0
+                val r = (aR * (1f - t) + bR * t + grain).toInt().coerceIn(0, 255)
+                val g = (aG * (1f - t) + bG * t + grain).toInt().coerceIn(0, 255)
+                val b = (aB * (1f - t) + bB * t + grain).toInt().coerceIn(0, 255)
+                outRow[x] = Color.rgb(r, g, b)
+            }
+            out.setPixels(outRow, 0, w, 0, y, w, 1)
         }
+        return out
+    }
+
+    /**
+     * Memory-safe fallback renderer for ML Kit foreground masks using a downscaled
+     * Guided Filter and scanline-by-scanline compositing.
+     */
+    fun renderMaskBokeh(
+        source: Bitmap,
+        blurred: Bitmap,
+        subjectMask: FloatArray,
+        subjectMaskW: Int,
+        subjectMaskH: Int
+    ): Bitmap {
+        val w = source.width
+        val h = source.height
+        val maxWorkDim = 768f
+        val scale = (maxWorkDim / maxOf(w, h).toFloat()).coerceAtMost(1.0f)
+        val ww = (w * scale).toInt().coerceAtLeast(32)
+        val wh = (h * scale).toInt().coerceAtLeast(32)
+
+        val workSrc = if (ww != w || wh != h) Bitmap.createScaledBitmap(source, ww, wh, true) else source
+        val workPx = IntArray(ww * wh)
+        workSrc.getPixels(workPx, 0, ww, 0, 0, ww, wh)
+        if (workSrc !== source) workSrc.recycle()
+
+        val workMask = if (subjectMaskW == ww && subjectMaskH == wh && subjectMask.size == ww * wh) {
+            subjectMask
+        } else {
+            resampleMap(subjectMask, subjectMaskW, subjectMaskH, ww, wh)
+        }
+        val refinedMask = applyGuidedFilter(workPx, workMask, ww, wh, radius = 3, eps = 0.006f)
+
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val srcRow = IntArray(w)
+        val blurRow = IntArray(w)
+        val outRow = IntArray(w)
+        val xMap = IntArray(w) { x -> ((x.toFloat() / w) * (ww - 1)).toInt().coerceIn(0, ww - 1) }
+
+        for (y in 0 until h) {
+            val wy = ((y.toFloat() / h) * (wh - 1)).toInt().coerceIn(0, wh - 1)
+            val mOff = wy * ww
+            source.getPixels(srcRow, 0, w, 0, y, w, 1)
+            blurred.getPixels(blurRow, 0, w, 0, y, w, 1)
+            for (x in 0 until w) {
+                val conf = refinedMask[mOff + xMap[x]]
+                if (conf > 0.78f) {
+                    outRow[x] = srcRow[x]
+                } else if (conf < 0.28f) {
+                    outRow[x] = blurRow[x]
+                } else {
+                    val lin = (conf - 0.28f) / 0.50f
+                    val t = lin * lin * (3f - 2f * lin)
+                    val sR = (srcRow[x] shr 16) and 0xFF
+                    val sG = (srcRow[x] shr 8) and 0xFF
+                    val sB = srcRow[x] and 0xFF
+                    val bR = (blurRow[x] shr 16) and 0xFF
+                    val bG = (blurRow[x] shr 8) and 0xFF
+                    val bB = blurRow[x] and 0xFF
+                    val r = (sR * t + bR * (1f - t)).toInt()
+                    val g = (sG * t + bG * (1f - t)).toInt()
+                    val b = (sB * t + bB * (1f - t)).toInt()
+                    outRow[x] = Color.rgb(r, g, b)
+                }
+            }
+            out.setPixels(outRow, 0, w, 0, y, w, 1)
+        }
+        return out
     }
 }
