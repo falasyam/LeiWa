@@ -75,6 +75,10 @@ fun GalleryScreen(onBack: () -> Unit, onEditPhoto: (Uri) -> Unit = {}) {
     var showExifDialog by remember { mutableStateOf(false) }
     var exifSummary by remember { mutableStateOf("") }
 
+    androidx.activity.compose.BackHandler(enabled = selectedIndex != null) {
+        selectedIndex = null
+    }
+
     fun refreshGallery() {
         items = loadLeicaMedia(context)
     }

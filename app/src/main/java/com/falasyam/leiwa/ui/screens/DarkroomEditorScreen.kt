@@ -92,7 +92,7 @@ fun DarkroomEditorScreen(
                             val bmp = previewBitmap ?: return@IconButton
                             isSaving = true
                             scope.launch {
-                                val name = withContext(Dispatchers.IO) { saveEditedPhoto(context, bmp) }
+                                val name = withContext(Dispatchers.IO) { saveEditedPhoto(context, bmp, imageUri) }
                                 isSaving = false
                                 onSaved("Tersimpan: $name")
                             }
@@ -270,9 +270,47 @@ private fun centerCropRatio(src: Bitmap, targetRatio: Float): Bitmap {
     return Bitmap.createBitmap(src, x, y, cropW.coerceAtLeast(1), cropH.coerceAtLeast(1))
 }
 
-private fun saveEditedPhoto(context: Context, bitmap: Bitmap): String {
+private fun saveEditedPhoto(context: Context, bitmap: Bitmap, sourceUri: Uri): String {
     val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
     val name = "LEICA_EDIT_${timestamp}.jpg"
+    val tempFile = java.io.File(context.cacheDir, name)
+    tempFile.outputStream().buffered(64 * 1024).use { out ->
+        bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
+    }
+    try {
+        val dstExif = androidx.exifinterface.media.ExifInterface(tempFile.absolutePath)
+        context.contentResolver.openInputStream(sourceUri)?.use { stream ->
+            val srcExif = androidx.exifinterface.media.ExifInterface(stream)
+            val tags = arrayOf(
+                androidx.exifinterface.media.ExifInterface.TAG_MAKE,
+                androidx.exifinterface.media.ExifInterface.TAG_MODEL,
+                androidx.exifinterface.media.ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY,
+                androidx.exifinterface.media.ExifInterface.TAG_F_NUMBER,
+                androidx.exifinterface.media.ExifInterface.TAG_EXPOSURE_TIME,
+                androidx.exifinterface.media.ExifInterface.TAG_FOCAL_LENGTH,
+                androidx.exifinterface.media.ExifInterface.TAG_FOCAL_LENGTH_IN_35MM_FILM,
+                androidx.exifinterface.media.ExifInterface.TAG_DATETIME,
+                androidx.exifinterface.media.ExifInterface.TAG_DATETIME_ORIGINAL,
+                androidx.exifinterface.media.ExifInterface.TAG_DATETIME_DIGITIZED,
+                androidx.exifinterface.media.ExifInterface.TAG_METERING_MODE,
+                androidx.exifinterface.media.ExifInterface.TAG_WHITE_BALANCE,
+                androidx.exifinterface.media.ExifInterface.TAG_GPS_LATITUDE,
+                androidx.exifinterface.media.ExifInterface.TAG_GPS_LATITUDE_REF,
+                androidx.exifinterface.media.ExifInterface.TAG_GPS_LONGITUDE,
+                androidx.exifinterface.media.ExifInterface.TAG_GPS_LONGITUDE_REF
+            )
+            tags.forEach { tag ->
+                srcExif.getAttribute(tag)?.let { dstExif.setAttribute(tag, it) }
+            }
+        }
+        dstExif.setAttribute(androidx.exifinterface.media.ExifInterface.TAG_SOFTWARE, "LeiWa Darkroom")
+        dstExif.setAttribute(
+            androidx.exifinterface.media.ExifInterface.TAG_ORIENTATION,
+            androidx.exifinterface.media.ExifInterface.ORIENTATION_NORMAL.toString()
+        )
+        dstExif.saveAttributes()
+    } catch (_: Exception) {}
+
     val values = ContentValues().apply {
         put(MediaStore.Images.Media.DISPLAY_NAME, name)
         put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
@@ -283,8 +321,9 @@ private fun saveEditedPhoto(context: Context, bitmap: Bitmap): String {
     val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
     if (uri != null) {
         context.contentResolver.openOutputStream(uri)?.use { out ->
-            bitmap.compress(Bitmap.CompressFormat.JPEG, 95, out)
+            tempFile.inputStream().use { input -> input.copyTo(out) }
         }
     }
+    tempFile.delete()
     return name
 }

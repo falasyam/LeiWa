@@ -81,7 +81,7 @@ fun AboutScreen(
             }
             Spacer(Modifier.height(12.dp))
             Text("LeiWa Camera", color = LeicaWhite, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-            Text("Versi 3.7.0 • com.falasyam.leiwa", color = LeicaGray, fontSize = 12.sp)
+            Text("Versi ${com.falasyam.leiwa.BuildConfig.VERSION_NAME} • com.falasyam.leiwa", color = LeicaGray, fontSize = 12.sp)
 
             Spacer(Modifier.height(24.dp))
             Text(
