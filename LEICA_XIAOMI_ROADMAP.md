@@ -44,7 +44,7 @@ Daftar fitur khas **Leica × Xiaomi** (12S Ultra / 13 Ultra / 14 Ultra / 15 Ultr
 - **Deskripsi:** Menambahkan profil **Leica Blue** (nada biru-dingin ala slide Ektachrome), **Leica Chrome** (desaturasi hangat lembut), dan **BW NAT** (hitam putih kontras natural).
 
 ### 4. EV Touch Slider Vertikal di Tap-to-Focus
-- **Status:** `[ ] Belum dikerjakan`
+- **Status:** `[x] Selesai`
 - **Prioritas:** Tinggi
 - **Deskripsi:** Saat tap-to-focus, tampilkan slider EV vertikal (ikon matahari) di samping kotak fokus untuk koreksi eksposur cepat + indikator saran *Auto Night* saat cahaya rendah.
 
@@ -54,7 +54,7 @@ Daftar fitur khas **Leica × Xiaomi** (12S Ultra / 13 Ultra / 14 Ultra / 15 Ultr
 - **Deskripsi:** Opsi toggle tanggal/jam, koordinat GPS / nama lokasi, badge teks custom di bingkai watermark, serta kemampuan menerapkan/mengubah watermark dari Galeri tanpa merusak file asli.
 
 ### 6. Cinema Mode — Focus Pulling & Guide 2.39:1
-- **Status:** `[ ] Belum dikerjakan`
+- **Status:** `[x] Selesai`
 - **Prioritas:** Sedang
 - **Deskripsi:** Garis panduan rasio **2.39:1 (Cinemascope)** di mode Video + **Rack Focus / Focus Pull** mulus antar 2 titik fokus.
 

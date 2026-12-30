@@ -28,6 +28,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -115,6 +118,38 @@ fun CameraScreen(
     var renameDraft by remember { mutableStateOf("") }
     var showAspectMenu by remember { mutableStateOf(false) }
     var isAdjustingMf by remember { mutableStateOf(false) }
+    var evSliderKey by remember { mutableStateOf(0) }
+    var showFocusEv by remember { mutableStateOf(false) }
+    var showCinemaScopeGuide by remember { mutableStateOf(false) }
+    var rackFocusA by remember { mutableStateOf(0.15f) }
+    var rackFocusB by remember { mutableStateOf(0.85f) }
+    var rackAtB by remember { mutableStateOf(false) }
+    var isPullingFocus by remember { mutableStateOf(false) }
+    val coroutineScope = rememberCoroutineScope()
+
+    LaunchedEffect(state.focusPoint, evSliderKey) {
+        if (state.focusPoint != null) {
+            showFocusEv = true
+            delay(4500L)
+            showFocusEv = false
+        } else {
+            showFocusEv = false
+        }
+    }
+
+    val avgSceneLuma = remember(state.histogramBins) {
+        val bins = state.histogramBins
+        if (bins.isEmpty()) 0.5f else {
+            var wSum = 0f
+            var sum = 0f
+            for (i in bins.indices) {
+                val pos = i.toFloat() / (bins.size - 1).coerceAtLeast(1)
+                wSum += bins[i] * pos
+                sum += bins[i]
+            }
+            if (sum > 0.001f) wSum / sum else 0.5f
+        }
+    }
     val animatedFrameScale by animateFloatAsState(
         targetValue = (28f / state.activeLens.focalMm.coerceAtLeast(28)).coerceIn(0.32f, 1.0f),
         animationSpec = tween(durationMillis = 240),
@@ -544,20 +579,129 @@ fun CameraScreen(
                 }
             }
 
-            // Tap-to-Focus Leica Square Indicator
-            state.focusPoint?.let { (nx, ny) ->
+            // 2.39:1 Cinemascope Guide Bars (VIDEO mode)
+            if (state.currentMode == CameraMode.VIDEO && showCinemaScopeGuide) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
-                    val fx = nx * size.width
-                    val fy = ny * size.height
-                    val half = 26.dp.toPx()
+                    val targetHeight = size.width / 2.39f
+                    if (targetHeight < size.height) {
+                        val barH = (size.height - targetHeight) / 2f
+                        val barColor = Color.Black.copy(alpha = 0.62f)
+                        drawRect(barColor, Offset(0f, 0f), Size(size.width, barH))
+                        drawRect(barColor, Offset(0f, size.height - barH), Size(size.width, barH))
+                        val lineColor = LeicaAmber.copy(alpha = 0.65f)
+                        drawLine(lineColor, Offset(0f, barH), Offset(size.width, barH), strokeWidth = 1.dp.toPx())
+                        drawLine(lineColor, Offset(0f, size.height - barH), Offset(size.width, size.height - barH), strokeWidth = 1.dp.toPx())
+                    }
+                }
+            }
+
+            // Tap-to-Focus Leica Square Indicator + Vertical EV Touch Slider
+            state.focusPoint?.let { (nx, ny) ->
+                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                    val boxW = constraints.maxWidth.toFloat()
+                    val boxH = constraints.maxHeight.toFloat()
                     val color = if (state.aeLocked) LeicaAmber else LeicaRed
-                    drawRect(
-                        color = color,
-                        topLeft = Offset(fx - half, fy - half),
-                        size = Size(half * 2, half * 2),
-                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx())
+
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val fx = nx * size.width
+                        val fy = ny * size.height
+                        val half = 26.dp.toPx()
+                        drawRect(
+                            color = color,
+                            topLeft = Offset(fx - half, fy - half),
+                            size = Size(half * 2, half * 2),
+                            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx())
+                        )
+                        drawCircle(color = color, radius = 3.dp.toPx(), center = Offset(fx, fy))
+                    }
+
+                    if (showFocusEv && !state.settings.leicaMdModeEnabled) {
+                        val evNormalized = ((state.exposureCompensation.coerceIn(-3, 3) + 3) / 6f)
+                        val placeLeft = nx > 0.72f
+                        val sliderOffsetX = with(androidx.compose.ui.platform.LocalDensity.current) {
+                            ((nx * boxW) + (if (placeLeft) -54.dp.toPx() else 36.dp.toPx())).coerceIn(8.dp.toPx(), (boxW - 34.dp.toPx()).coerceAtLeast(8.dp.toPx())).toDp()
+                        }
+                        val sliderOffsetY = with(androidx.compose.ui.platform.LocalDensity.current) {
+                            ((ny * boxH) - 62.dp.toPx()).coerceIn(12.dp.toPx(), (boxH - 136.dp.toPx()).coerceAtLeast(12.dp.toPx())).toDp()
+                        }
+                        var evAccum by remember(state.focusPoint) { mutableStateOf(0f) }
+
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .offset(x = sliderOffsetX, y = sliderOffsetY)
+                                .width(28.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color.Black.copy(alpha = 0.50f))
+                                .padding(vertical = 6.dp)
+                                .pointerInput(state.focusPoint) {
+                                    detectVerticalDragGestures(
+                                        onVerticalDrag = { change, dragAmount ->
+                                            change.consume()
+                                            evSliderKey++
+                                            evAccum -= dragAmount
+                                            val stepPx = 22f
+                                            if (kotlin.math.abs(evAccum) >= stepPx) {
+                                                val steps = (evAccum / stepPx).toInt()
+                                                evAccum -= steps * stepPx
+                                                val nextEv = (state.exposureCompensation + steps).coerceIn(-3, 3)
+                                                if (nextEv != state.exposureCompensation) {
+                                                    if (state.settings.hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    onEvChanged(nextEv)
+                                                }
+                                            }
+                                        }
+                                    )
+                                }
+                        ) {
+                            Text(
+                                text = if (state.exposureCompensation > 0) "+${state.exposureCompensation}" else "${state.exposureCompensation}",
+                                color = LeicaAmber,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(Modifier.height(3.dp))
+                            Box(
+                                modifier = Modifier
+                                    .width(2.dp)
+                                    .height(78.dp)
+                                    .background(Color.White.copy(alpha = 0.32f), RoundedCornerShape(1.dp))
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.WbSunny,
+                                    contentDescription = "EV",
+                                    tint = LeicaAmber,
+                                    modifier = Modifier
+                                        .size(16.dp)
+                                        .align(Alignment.BottomCenter)
+                                        .offset(y = (-evNormalized * 62f).dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Auto Night Suggestion Pill when scene luminance is low
+            if ((state.currentMode == CameraMode.FOTO || state.currentMode == CameraMode.LEITZ_LOOK) &&
+                avgSceneLuma < 0.24f && !state.settings.leicaMdModeEnabled && !state.isBursting
+            ) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 12.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color.Black.copy(alpha = 0.65f))
+                        .border(1.dp, LeicaAmber.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
+                        .clickable { onModeSelected(CameraMode.MALAM) }
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = "☾ Saran: Mode Malam",
+                        color = LeicaAmber,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold
                     )
-                    drawCircle(color = color, radius = 3.dp.toPx(), center = Offset(fx, fy))
                 }
             }
 
@@ -1082,7 +1226,42 @@ fun CameraScreen(
                     },
                     onLookIntensityChange = onLookIntensityChange
                 )
-                CameraMode.VIDEO -> VideoControlsStrip(state, onVideoProfileSelected)
+                CameraMode.VIDEO -> VideoControlsStrip(
+                    state = state,
+                    onVideoProfileSelected = onVideoProfileSelected,
+                    showCinemaScopeGuide = showCinemaScopeGuide,
+                    onToggleCinemaScopeGuide = { showCinemaScopeGuide = !showCinemaScopeGuide },
+                    rackFocusA = rackFocusA,
+                    rackFocusB = rackFocusB,
+                    rackAtB = rackAtB,
+                    isPullingFocus = isPullingFocus,
+                    onSetRackA = {
+                        rackFocusA = state.focusDistance.coerceIn(0f, 1f)
+                        if (state.settings.hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    },
+                    onSetRackB = {
+                        rackFocusB = state.focusDistance.coerceIn(0f, 1f)
+                        if (state.settings.hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    },
+                    onPullFocus = {
+                        if (!isPullingFocus) {
+                            val start = if (rackAtB) rackFocusB else rackFocusA
+                            val end = if (rackAtB) rackFocusA else rackFocusB
+                            rackAtB = !rackAtB
+                            isPullingFocus = true
+                            coroutineScope.launch {
+                                val steps = 28
+                                for (i in 0..steps) {
+                                    val t = i.toFloat() / steps
+                                    val eased = t * t * (3f - 2f * t)
+                                    onFocusChanged((start + (end - start) * eased).coerceIn(0f, 1f))
+                                    delay(50L)
+                                }
+                                isPullingFocus = false
+                            }
+                        }
+                    }
+                )
                 CameraMode.PANORAMA -> PanoramaControlsStrip(
                     frameCount = panoramaFrameCount,
                     onCaptureFrame = onPanoramaCaptureFrame,
@@ -1574,7 +1753,16 @@ private fun QuickLookStrip(
 @Composable
 private fun VideoControlsStrip(
     state: CameraUiState,
-    onVideoProfileSelected: (VideoProfileOption) -> Unit = {}
+    onVideoProfileSelected: (VideoProfileOption) -> Unit = {},
+    showCinemaScopeGuide: Boolean = false,
+    onToggleCinemaScopeGuide: () -> Unit = {},
+    rackFocusA: Float = 0.15f,
+    rackFocusB: Float = 0.85f,
+    rackAtB: Boolean = false,
+    isPullingFocus: Boolean = false,
+    onSetRackA: () -> Unit = {},
+    onSetRackB: () -> Unit = {},
+    onPullFocus: () -> Unit = {}
 ) {
     var showProfileMenu by remember { mutableStateOf(false) }
     val profiles = if (state.supportedVideoProfiles.isNotEmpty()) state.supportedVideoProfiles else listOf(
@@ -1590,54 +1778,115 @@ private fun VideoControlsStrip(
         state.settings.selectedVideoHeight >= 1440 -> "2K"
         else -> "${state.settings.selectedVideoHeight}p"
     }
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .background(LeicaSurface, RoundedCornerShape(8.dp))
-            .padding(10.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text("Shutter 180°", color = LeicaGray, fontSize = 12.sp)
-        Box {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Shutter 180°", color = LeicaGray, fontSize = 12.sp)
+            Box {
+                Text(
+                    if (state.isRecordingVideo) "MEREKAM • ${formatTime(state.recordingSeconds)}"
+                    else "$resLabel • ${state.settings.selectedVideoFps}fps ▾",
+                    color = if (state.isRecordingVideo) LeicaRed else LeicaWhite,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .border(1.dp, if (state.isRecordingVideo) LeicaRed else LeicaBorder, RoundedCornerShape(4.dp))
+                        .clickable(enabled = !state.isRecordingVideo) { showProfileMenu = true }
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                )
+                DropdownMenu(
+                    expanded = showProfileMenu,
+                    onDismissRequest = { showProfileMenu = false },
+                    modifier = Modifier.background(LeicaSurface)
+                ) {
+                    profiles.forEach { profile ->
+                        val selected = state.settings.selectedVideoWidth == profile.width &&
+                            state.settings.selectedVideoHeight == profile.height &&
+                            state.settings.selectedVideoFps == profile.fps
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    profile.label,
+                                    color = if (selected) LeicaAmber else LeicaWhite,
+                                    fontSize = 13.sp
+                                )
+                            },
+                            onClick = {
+                                showProfileMenu = false
+                                onVideoProfileSelected(profile)
+                            }
+                        )
+                    }
+                }
+            }
+            Text("Stereo 48kHz", color = LeicaAmber, fontSize = 12.sp)
+        }
+
+        // Cinema Guide (2.39:1) & Rack Focus (Focus Pull A <-> B)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Text(
-                if (state.isRecordingVideo) "MEREKAM • ${formatTime(state.recordingSeconds)}"
-                else "$resLabel • ${state.settings.selectedVideoFps}fps ▾",
-                color = if (state.isRecordingVideo) LeicaRed else LeicaWhite,
-                fontSize = 12.sp,
+                text = "2.39:1",
+                color = if (showCinemaScopeGuide) Color.Black else LeicaWhite,
+                fontSize = 10.sp,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier
                     .clip(RoundedCornerShape(4.dp))
-                    .border(1.dp, if (state.isRecordingVideo) LeicaRed else LeicaBorder, RoundedCornerShape(4.dp))
-                    .clickable(enabled = !state.isRecordingVideo) { showProfileMenu = true }
-                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                    .background(if (showCinemaScopeGuide) LeicaAmber else LeicaSurfaceVariant)
+                    .border(1.dp, if (showCinemaScopeGuide) LeicaAmber else LeicaBorder, RoundedCornerShape(4.dp))
+                    .clickable { onToggleCinemaScopeGuide() }
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
             )
-            DropdownMenu(
-                expanded = showProfileMenu,
-                onDismissRequest = { showProfileMenu = false },
-                modifier = Modifier.background(LeicaSurface)
-            ) {
-                profiles.forEach { profile ->
-                    val selected = state.settings.selectedVideoWidth == profile.width &&
-                        state.settings.selectedVideoHeight == profile.height &&
-                        state.settings.selectedVideoFps == profile.fps
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                profile.label,
-                                color = if (selected) LeicaAmber else LeicaWhite,
-                                fontSize = 13.sp
-                            )
-                        },
-                        onClick = {
-                            showProfileMenu = false
-                            onVideoProfileSelected(profile)
-                        }
-                    )
-                }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "A ${(rackFocusA * 100).toInt()}%",
+                    color = LeicaWhite,
+                    fontSize = 10.sp,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(LeicaSurfaceVariant)
+                        .border(1.dp, LeicaBorder, RoundedCornerShape(4.dp))
+                        .clickable { onSetRackA() }
+                        .padding(horizontal = 7.dp, vertical = 4.dp)
+                )
+                Text(
+                    text = "B ${(rackFocusB * 100).toInt()}%",
+                    color = LeicaWhite,
+                    fontSize = 10.sp,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(LeicaSurfaceVariant)
+                        .border(1.dp, LeicaBorder, RoundedCornerShape(4.dp))
+                        .clickable { onSetRackB() }
+                        .padding(horizontal = 7.dp, vertical = 4.dp)
+                )
+                Text(
+                    text = if (isPullingFocus) "PULL..." else if (rackAtB) "B→A" else "A→B",
+                    color = LeicaWhite,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(if (isPullingFocus) LeicaRed else LeicaSurfaceVariant)
+                        .border(1.dp, if (isPullingFocus) LeicaRed else LeicaAmber, RoundedCornerShape(4.dp))
+                        .clickable(enabled = !isPullingFocus) { onPullFocus() }
+                        .padding(horizontal = 9.dp, vertical = 4.dp)
+                )
             }
         }
-        Text("Stereo 48kHz", color = LeicaAmber, fontSize = 12.sp)
     }
 }
 
