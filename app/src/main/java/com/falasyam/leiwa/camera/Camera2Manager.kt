@@ -1231,12 +1231,53 @@ class Camera2Manager(
             }
         }
 
+        val srcExif = try {
+            ExifInterface(java.io.ByteArrayInputStream(bytes))
+        } catch (_: Exception) {
+            null
+        }
+        val captureResult = latestRawResult
+        val resolvedIso = srcExif?.getAttribute(ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY)
+            ?: captureResult?.get(CaptureResult.SENSOR_SENSITIVITY)?.toString()
+            ?: iso.toString()
+        val resolvedAperture = srcExif?.getAttribute(ExifInterface.TAG_F_NUMBER)
+            ?: captureResult?.get(CaptureResult.LENS_APERTURE)?.let { "%.2f".format(Locale.US, it) }
+            ?: "%.2f".format(Locale.US, if (applyBokeh) aperture else lens.maxAperture)
+        val resolvedExposure = srcExif?.getAttribute(ExifInterface.TAG_EXPOSURE_TIME)
+            ?: captureResult?.get(CaptureResult.SENSOR_EXPOSURE_TIME)?.let { (it / 1_000_000_000.0).toString() }
+            ?: when {
+                longExposureSeconds > 0f -> longExposureSeconds.toDouble().toString()
+                shutterDenominator > 0 -> (1.0 / shutterDenominator.toDouble()).toString()
+                else -> "0.004"
+            }
+        val resolvedFocalRational = srcExif?.getAttribute(ExifInterface.TAG_FOCAL_LENGTH)
+            ?: captureResult?.get(CaptureResult.LENS_FOCAL_LENGTH)?.let { "${(it * 100f).toInt()}/100" }
+            ?: "${lens.focalMm * 100}/100"
+        val resolvedFocal35mm = lens.focalMm.toString()
+        val resolvedDateTime = srcExif?.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL)
+            ?: srcExif?.getAttribute(ExifInterface.TAG_DATETIME)
+            ?: SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US).format(Date())
+        val exifMeta = PhotoExifMetadata(
+            iso = resolvedIso,
+            fNumber = resolvedAperture,
+            exposureTime = resolvedExposure,
+            focalLengthRational = resolvedFocalRational,
+            focalLength35mm = resolvedFocal35mm,
+            dateTime = resolvedDateTime,
+            meteringMode = when (meteringMode) {
+                MeteringMode.SPOT -> "3"
+                MeteringMode.CENTER_WEIGHTED -> "2"
+                MeteringMode.MATRIX -> "5"
+            },
+            whiteBalance = if (manualWbActive) "1" else "0"
+        )
+
         if (applyBokeh) {
             applyAiSubjectBokeh(graded, aperture, vintageSwirlyBokehEnabled) { bokehBitmap ->
                 val finalBitmap = if (watermarkEnabled) applyWatermark(bokehBitmap, aperture) else bokehBitmap
                 val thumb = createSquareThumbnail(finalBitmap)
                 mainHandler.post { onThumbnailUpdated(thumb) }
-                val name = writeBitmapToMediaStore(finalBitmap, look, location)
+                val name = writeBitmapToMediaStore(finalBitmap, look, location, exifMeta)
                 onSaved("Potret AI Tersimpan: $name")
             }
         } else {
@@ -1246,7 +1287,7 @@ class Camera2Manager(
             val finalBitmap = if (watermarkEnabled) applyWatermark(baseBitmap, lens.maxAperture) else baseBitmap
             val thumb = createSquareThumbnail(finalBitmap)
             mainHandler.post { onThumbnailUpdated(thumb) }
-            val name = writeBitmapToMediaStore(finalBitmap, look, location)
+            val name = writeBitmapToMediaStore(finalBitmap, look, location, exifMeta)
             onSaved("Tersimpan: $name (${look.displayName})")
         }
     }
@@ -1418,7 +1459,23 @@ class Camera2Manager(
         return result
     }
 
-    private fun writeBitmapToMediaStore(bitmap: Bitmap, look: LeitzLookProfile, location: Location?): String {
+    private data class PhotoExifMetadata(
+        val iso: String,
+        val fNumber: String,
+        val exposureTime: String,
+        val focalLengthRational: String,
+        val focalLength35mm: String,
+        val dateTime: String,
+        val meteringMode: String,
+        val whiteBalance: String
+    )
+
+    private fun writeBitmapToMediaStore(
+        bitmap: Bitmap,
+        look: LeitzLookProfile,
+        location: Location?,
+        meta: PhotoExifMetadata? = null
+    ): String {
         val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
         val name = "LEICA_${timestamp}.jpg"
         val tempFile = File(context.cacheDir, name)
@@ -1430,6 +1487,22 @@ class Camera2Manager(
             val exif = ExifInterface(tempFile.absolutePath)
             exif.setAttribute(ExifInterface.TAG_MAKE, "Leica Camera AG")
             exif.setAttribute(ExifInterface.TAG_MODEL, "Leica M Android (${look.displayName})")
+            exif.setAttribute(ExifInterface.TAG_SOFTWARE, "LeiWa Camera")
+            exif.setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL.toString())
+            exif.setAttribute(ExifInterface.TAG_IMAGE_WIDTH, bitmap.width.toString())
+            exif.setAttribute(ExifInterface.TAG_IMAGE_LENGTH, bitmap.height.toString())
+            meta?.let { m ->
+                exif.setAttribute(ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY, m.iso)
+                exif.setAttribute(ExifInterface.TAG_F_NUMBER, m.fNumber)
+                exif.setAttribute(ExifInterface.TAG_EXPOSURE_TIME, m.exposureTime)
+                exif.setAttribute(ExifInterface.TAG_FOCAL_LENGTH, m.focalLengthRational)
+                exif.setAttribute(ExifInterface.TAG_FOCAL_LENGTH_IN_35MM_FILM, m.focalLength35mm)
+                exif.setAttribute(ExifInterface.TAG_DATETIME, m.dateTime)
+                exif.setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL, m.dateTime)
+                exif.setAttribute(ExifInterface.TAG_DATETIME_DIGITIZED, m.dateTime)
+                exif.setAttribute(ExifInterface.TAG_METERING_MODE, m.meteringMode)
+                exif.setAttribute(ExifInterface.TAG_WHITE_BALANCE, m.whiteBalance)
+            }
             if (location != null) {
                 exif.setGpsInfo(location)
             }
