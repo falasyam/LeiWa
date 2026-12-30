@@ -12,11 +12,19 @@ import java.nio.ByteBuffer
  * so digital Audio Gain (0.5x - 2.0x) is baked into the final MP4 output.
  */
 object VideoAudioMuxer {
-    fun muxVideoAndAudio(videoFile: File, audioFile: File, outputFile: File): Boolean {
+    fun muxVideoAndAudio(
+        videoFile: File,
+        audioFile: File,
+        outputFile: File,
+        orientationHint: Int = 0
+    ): Boolean {
         return try {
             val videoExtractor = MediaExtractor().apply { setDataSource(videoFile.absolutePath) }
             val audioExtractor = MediaExtractor().apply { setDataSource(audioFile.absolutePath) }
             val muxer = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            if (orientationHint != 0) {
+                muxer.setOrientationHint(orientationHint)
+            }
 
             val videoTrackIdx = findTrack(videoExtractor, "video/")
             val audioTrackIdx = findTrack(audioExtractor, "audio/")

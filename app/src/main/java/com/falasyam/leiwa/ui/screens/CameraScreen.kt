@@ -45,11 +45,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.falasyam.leiwa.model.*
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
-import com.falasyam.leiwa.ui.components.LeitzGlViewfinder
 import com.falasyam.leiwa.ui.components.MechanicalDial
 import com.falasyam.leiwa.ui.theme.*
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun CameraScreen(
     state: CameraUiState,
@@ -79,7 +80,6 @@ fun CameraScreen(
     onToggleInterval: () -> Unit = {},
     onBurstStart: () -> Unit = {},
     onBurstStop: () -> Unit = {},
-    onGlSurfaceReady: (android.graphics.SurfaceTexture) -> Unit = {},
     onLongExposureChange: (Float) -> Unit = {},
     onMeteringChange: (com.falasyam.leiwa.model.MeteringMode) -> Unit = {},
     onToggleAeAfLock: () -> Unit = {},
@@ -87,7 +87,11 @@ fun CameraScreen(
     onAspectRatioChange: (AspectRatioOption) -> Unit = {},
     onTextureViewSizeChanged: (TextureView, Int, Int) -> Unit = { _, _, _ -> },
     onVideoProfileSelected: (VideoProfileOption) -> Unit = {},
-    latestThumbnail: Bitmap? = null
+    latestThumbnail: Bitmap? = null,
+    panoramaFrameCount: Int = 0,
+    onPanoramaCaptureFrame: () -> Unit = {},
+    onPanoramaStitch: () -> Unit = {},
+    onPanoramaReset: () -> Unit = {}
 ) {
     val haptics = LocalHapticFeedback.current
     var managingRecipe by remember { mutableStateOf<CameraRecipe?>(null) }
@@ -716,12 +720,31 @@ fun CameraScreen(
                 CameraMode.PRO -> ProControlsPanel(
                     state, onIsoChanged, onShutterChanged, onEvChanged, onFocusChanged, onWbChanged, onToggleBkt,
                     onMeteringChange = onMeteringChange,
-                    onLongExposureChange = onLongExposureChange
+                    onLongExposureChange = onLongExposureChange,
+                    onToggleAeAfLock = onToggleAeAfLock
                 )
                 CameraMode.POTRET -> PortraitControlsPanel(state, onPortraitApertureChanged)
-                CameraMode.LEITZ_LOOK -> QuickLookStrip(state, onLookSelected, onApplyRecipe, onSaveRecipe)
-                CameraMode.FOTO -> QuickLookStrip(state, onLookSelected, onApplyRecipe, onSaveRecipe)
+                CameraMode.LEITZ_LOOK -> QuickLookStrip(
+                    state, onLookSelected, onApplyRecipe, onSaveRecipe,
+                    onManageRecipe = { recipe ->
+                        renameDraft = recipe.name
+                        managingRecipe = recipe
+                    }
+                )
+                CameraMode.FOTO -> QuickLookStrip(
+                    state, onLookSelected, onApplyRecipe, onSaveRecipe,
+                    onManageRecipe = { recipe ->
+                        renameDraft = recipe.name
+                        managingRecipe = recipe
+                    }
+                )
                 CameraMode.VIDEO -> VideoControlsStrip(state, onVideoProfileSelected)
+                CameraMode.PANORAMA -> PanoramaControlsStrip(
+                    frameCount = panoramaFrameCount,
+                    onCaptureFrame = onPanoramaCaptureFrame,
+                    onStitch = onPanoramaStitch,
+                    onReset = onPanoramaReset
+                )
                 CameraMode.MALAM -> Text(
                     "Mode Malam: Shutter 1/4s + High-Quality NR (Gunakan tripod / tahan stabil)",
                     color = LeicaAmber,
@@ -899,7 +922,8 @@ private fun ProControlsPanel(
     onWbChanged: (Int) -> Unit,
     onToggleBkt: () -> Unit,
     onMeteringChange: (MeteringMode) -> Unit = {},
-    onLongExposureChange: (Float) -> Unit = {}
+    onLongExposureChange: (Float) -> Unit = {},
+    onToggleAeAfLock: () -> Unit = {}
 ) {
     Column(
         modifier = Modifier
@@ -956,6 +980,17 @@ private fun ProControlsPanel(
                     }
                     .padding(horizontal = 5.dp, vertical = 2.dp)
             )
+            Text(
+                text = if (state.isAeAfLocked) "AE/AF LOCK" else "AE/AF",
+                color = if (state.isAeAfLocked) LeicaAmber else LeicaGray,
+                fontSize = 11.sp,
+                fontWeight = if (state.isAeAfLocked) FontWeight.Bold else FontWeight.Normal,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .border(1.dp, if (state.isAeAfLocked) LeicaAmber else LeicaBorder, RoundedCornerShape(4.dp))
+                    .clickable { onToggleAeAfLock() }
+                    .padding(horizontal = 5.dp, vertical = 2.dp)
+            )
         }
         Slider(
             value = state.iso.toFloat(),
@@ -1000,12 +1035,14 @@ private fun PortraitControlsPanel(state: CameraUiState, onApertureChange: (Float
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun QuickLookStrip(
     state: CameraUiState,
     onLookSelected: (LeitzLookProfile) -> Unit,
     onApplyRecipe: (CameraRecipe) -> Unit = {},
-    onSaveRecipe: (String) -> Unit = {}
+    onSaveRecipe: (String) -> Unit = {},
+    onManageRecipe: (CameraRecipe) -> Unit = {}
 ) {
     var showSaveDialog by remember { mutableStateOf(false) }
     var recipeName by remember { mutableStateOf("") }
@@ -1034,7 +1071,10 @@ private fun QuickLookStrip(
                     .clip(RoundedCornerShape(6.dp))
                     .background(LeicaSurface)
                     .border(1.dp, LeicaAmber, RoundedCornerShape(6.dp))
-                    .clickable { onApplyRecipe(recipe) }
+                    .combinedClickable(
+                        onClick = { onApplyRecipe(recipe) },
+                        onLongClick = { onManageRecipe(recipe) }
+                    )
                     .padding(horizontal = 10.dp, vertical = 8.dp)
             ) {
                 Text(recipe.name, color = LeicaAmber, fontSize = 11.sp)
@@ -1148,5 +1188,65 @@ private fun VideoControlsStrip(
             }
         }
         Text("Stereo 48kHz", color = LeicaAmber, fontSize = 12.sp)
+    }
+}
+
+@Composable
+private fun PanoramaControlsStrip(
+    frameCount: Int,
+    onCaptureFrame: () -> Unit,
+    onStitch: () -> Unit,
+    onReset: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(LeicaSurface, RoundedCornerShape(8.dp))
+            .padding(10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "Frame: $frameCount",
+            color = LeicaAmber,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                text = "+ Ambil",
+                color = LeicaWhite,
+                fontSize = 11.sp,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(LeicaSurfaceVariant)
+                    .border(1.dp, LeicaBorder, RoundedCornerShape(4.dp))
+                    .clickable { onCaptureFrame() }
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            )
+            Text(
+                text = "Gabung",
+                color = if (frameCount >= 2) LeicaWhite else LeicaGray,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(if (frameCount >= 2) LeicaRed else LeicaSurfaceVariant)
+                    .clickable(enabled = frameCount >= 2) { onStitch() }
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            )
+            if (frameCount > 0) {
+                Text(
+                    text = "Reset",
+                    color = LeicaGray,
+                    fontSize = 11.sp,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .border(1.dp, LeicaBorder, RoundedCornerShape(4.dp))
+                        .clickable { onReset() }
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+            }
+        }
     }
 }

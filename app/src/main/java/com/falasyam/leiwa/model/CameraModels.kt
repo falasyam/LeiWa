@@ -6,7 +6,8 @@ enum class CameraMode(val label: String) {
     FOTO("FOTO"),
     PRO("PRO"),
     POTRET("POTRET"),
-    MALAM("MALAM")
+    MALAM("MALAM"),
+    PANORAMA("PANORAMA")
 }
 
 enum class LeitzLookProfile(val displayName: String, val contrast: Float, val saturation: Float) {

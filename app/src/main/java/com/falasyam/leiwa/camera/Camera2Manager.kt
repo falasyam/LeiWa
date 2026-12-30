@@ -923,10 +923,11 @@ class Camera2Manager(
             pendingAudioTempFile = null
             pendingFinalVideoFile = null
 
+            val muxOrientation = getCaptureOrientationDegrees()
             if (finalVid != null) {
                 Thread {
                     val fileToExport = if (tempVid != null && tempAud != null && tempVid.exists() && tempAud.exists()) {
-                        val muxed = VideoAudioMuxer.muxVideoAndAudio(tempVid, tempAud, finalVid)
+                        val muxed = VideoAudioMuxer.muxVideoAndAudio(tempVid, tempAud, finalVid, muxOrientation)
                         if (muxed) {
                             tempVid.delete()
                             tempAud.delete()
@@ -1231,7 +1232,7 @@ class Camera2Manager(
         }
 
         if (applyBokeh) {
-            applyAiSubjectBokeh(graded, aperture) { bokehBitmap ->
+            applyAiSubjectBokeh(graded, aperture, vintageSwirlyBokehEnabled) { bokehBitmap ->
                 val finalBitmap = if (watermarkEnabled) applyWatermark(bokehBitmap, aperture) else bokehBitmap
                 val thumb = createSquareThumbnail(finalBitmap)
                 mainHandler.post { onThumbnailUpdated(thumb) }
@@ -1239,12 +1240,66 @@ class Camera2Manager(
                 onSaved("Potret AI Tersimpan: $name")
             }
         } else {
-            val finalBitmap = if (watermarkEnabled) applyWatermark(graded, lens.maxAperture) else graded
+            val baseBitmap = if (vintageSwirlyBokehEnabled) {
+                applySwirlyEdgeOverlay(graded)
+            } else graded
+            val finalBitmap = if (watermarkEnabled) applyWatermark(baseBitmap, lens.maxAperture) else baseBitmap
             val thumb = createSquareThumbnail(finalBitmap)
             mainHandler.post { onThumbnailUpdated(thumb) }
             val name = writeBitmapToMediaStore(finalBitmap, look, location)
             onSaved("Tersimpan: $name (${look.displayName})")
         }
+    }
+
+    private fun applySwirlyEdgeOverlay(source: Bitmap): Bitmap {
+        val w = source.width
+        val h = source.height
+        val cx = w / 2f
+        val cy = h / 2f
+        val radius = minOf(w, h) * 0.46f
+
+        val small = Bitmap.createScaledBitmap(source, (w / 6).coerceAtLeast(16), (h / 6).coerceAtLeast(16), true)
+        val blurred = Bitmap.createScaledBitmap(small, w, h, true)
+        val swirledBg = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val sCanvas = Canvas(swirledBg)
+        sCanvas.drawBitmap(blurred, 0f, 0f, null)
+
+        // Subtle counter-rotated translucent copies create vintage Petzval/Helios swirl on edges
+        val swirlPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { alpha = 85 }
+        sCanvas.save()
+        sCanvas.rotate(3.5f, cx, cy)
+        sCanvas.scale(1.04f, 1.04f, cx, cy)
+        sCanvas.drawBitmap(blurred, 0f, 0f, swirlPaint)
+        sCanvas.restore()
+        sCanvas.save()
+        sCanvas.rotate(-3.5f, cx, cy)
+        sCanvas.scale(1.04f, 1.04f, cx, cy)
+        sCanvas.drawBitmap(blurred, 0f, 0f, swirlPaint)
+        sCanvas.restore()
+
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val oCanvas = Canvas(out)
+        oCanvas.drawBitmap(swirledBg, 0f, 0f, null)
+
+        val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = BitmapShader(source, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+        }
+        val grad = RadialGradient(
+            cx, cy, radius,
+            intArrayOf(Color.WHITE, Color.WHITE, Color.TRANSPARENT),
+            floatArrayOf(0f, 0.58f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        oCanvas.saveLayer(0f, 0f, w.toFloat(), h.toFloat(), Paint())
+        oCanvas.drawCircle(cx, cy, radius, Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = grad })
+        maskPaint.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
+        oCanvas.drawBitmap(source, 0f, 0f, maskPaint)
+        oCanvas.restore()
+
+        small.recycle()
+        blurred.recycle()
+        swirledBg.recycle()
+        return out
     }
 
     private fun createSquareThumbnail(source: Bitmap, size: Int = 128): Bitmap {
@@ -1260,6 +1315,7 @@ class Camera2Manager(
     private fun applyAiSubjectBokeh(
         source: Bitmap,
         aperture: Float,
+        swirlyBokeh: Boolean = false,
         onComplete: (Bitmap) -> Unit
     ) {
         val inputImage = InputImage.fromBitmap(source, 0)
@@ -1267,7 +1323,8 @@ class Camera2Manager(
             .addOnSuccessListener { result ->
                 val mask = result.foregroundConfidenceMask
                 if (mask == null) {
-                    onComplete(applyRadialBokehFallback(source, aperture))
+                    val fb = applyRadialBokehFallback(source, aperture)
+                    onComplete(if (swirlyBokeh) applySwirlyEdgeOverlay(fb) else fb)
                     return@addOnSuccessListener
                 }
 
@@ -1279,7 +1336,8 @@ class Camera2Manager(
                     (source.height * scale).toInt().coerceAtLeast(16),
                     true
                 )
-                val blurred = Bitmap.createScaledBitmap(small, source.width, source.height, true)
+                val rawBlurred = Bitmap.createScaledBitmap(small, source.width, source.height, true)
+                val blurred = if (swirlyBokeh) applySwirlyEdgeOverlay(rawBlurred) else rawBlurred
                 val out = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
 
                 val w = source.width
@@ -1312,11 +1370,13 @@ class Camera2Manager(
                 }
                 out.setPixels(outPixels, 0, w, 0, 0, w, h)
                 small.recycle()
+                if (blurred !== rawBlurred) rawBlurred.recycle()
                 blurred.recycle()
                 onComplete(out)
             }
             .addOnFailureListener {
-                onComplete(applyRadialBokehFallback(source, aperture))
+                val fb = applyRadialBokehFallback(source, aperture)
+                onComplete(if (swirlyBokeh) applySwirlyEdgeOverlay(fb) else fb)
             }
     }
 

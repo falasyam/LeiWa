@@ -84,6 +84,61 @@ class MainActivity : ComponentActivity() {
                 var currentScreen by remember { mutableStateOf("camera") }
                 var editingUri by remember { mutableStateOf<Uri?>(null) }
                 var latestThumbnail by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+                val panoramaFrames = remember { mutableStateListOf<android.graphics.Bitmap>() }
+
+                fun triggerPhotoCapture(
+                    bracketing: Boolean = uiState.bracketingEnabled,
+                    applyBokeh: Boolean = uiState.currentMode == CameraMode.POTRET && uiState.settings.bokehSimulation,
+                    isNight: Boolean = uiState.currentMode == CameraMode.MALAM,
+                    onResult: (String) -> Unit = { info ->
+                        runOnUiThread { uiState = uiState.copy(lastCapturedInfo = info) }
+                    }
+                ) {
+                    if (!::cameraManager.isInitialized) return
+                    val s = uiState.settings
+                    if (s.shutterSoundEnabled) {
+                        com.falasyam.leiwa.camera.audio.LeicaShutterSoundPlayer.play(s.leicaShutterSoundType)
+                    }
+                    cameraManager.capturePhoto(
+                        look = uiState.activeLook,
+                        lens = uiState.activeLens,
+                        format = s.captureFormat,
+                        isManual = uiState.isManualMode,
+                        iso = uiState.iso,
+                        shutterDenominator = uiState.shutterSpeedDenominator,
+                        focusDistance = uiState.focusDistance,
+                        whiteBalanceKelvin = uiState.whiteBalanceKelvin,
+                        bracketingEnabled = bracketing,
+                        applyPortraitBokeh = applyBokeh,
+                        portraitAperture = uiState.portraitAperture,
+                        isNightMode = isNight,
+                        classicVignette = s.classicVignette,
+                        filmGrainEnabled = s.filmGrainEnabled,
+                        customLutUri = s.customLutUri,
+                        aspectRatio = s.aspectRatio,
+                        meteringMode = s.meteringMode,
+                        longExposureSeconds = uiState.longExposureSeconds,
+                        watermarkEnabled = s.leicaWatermarkEnabled,
+                        watermarkStyle = s.watermarkStyle,
+                        watermarkSignature = s.watermarkSignature,
+                        watermarkFrameColor = s.watermarkFrameColor,
+                        watermarkPosition = s.watermarkPosition,
+                        watermarkFontStyle = s.watermarkFontStyle,
+                        toneCurveEnabled = s.toneCurveEnabled,
+                        vintageHalationEnabled = s.vintageHalationEnabled,
+                        vintageSwirlyBokehEnabled = s.vintageSwirlyBokehEnabled,
+                        lensDistortionCorrection = s.lensDistortionCorrection,
+                        shutterSoundEnabled = s.shutterSoundEnabled,
+                        geotaggingEnabled = s.geotaggingEnabled,
+                        onSaved = onResult
+                    )
+                }
+
+                fun capturePanoramaFrame() {
+                    val bmp = activeTextureView?.bitmap ?: return
+                    panoramaFrames.add(bmp)
+                    uiState = uiState.copy(lastCapturedInfo = "Panorama frame #${panoramaFrames.size} diambil")
+                }
 
                 LaunchedEffect(Unit) {
                     val thumb = withContext(Dispatchers.IO) {
@@ -197,33 +252,15 @@ class MainActivity : ComponentActivity() {
                         var count = 0
                         while (uiState.isBursting && count < 20) {
                             count++
-                            if (uiState.settings.shutterSoundEnabled) com.falasyam.leiwa.camera.audio.LeicaShutterSoundPlayer.play(uiState.settings.leicaShutterSoundType)
-                                cameraManager.capturePhoto(
-                                look = uiState.activeLook,
-                                lens = uiState.activeLens,
-                                format = uiState.settings.captureFormat,
-                                isManual = uiState.isManualMode,
-                                iso = uiState.iso,
-                                shutterDenominator = uiState.shutterSpeedDenominator,
-                                focusDistance = uiState.focusDistance,
-                                whiteBalanceKelvin = uiState.whiteBalanceKelvin,
-                                bracketingEnabled = false,
-                                applyPortraitBokeh = false,
-                                portraitAperture = uiState.portraitAperture,
-                                isNightMode = false,
-                                classicVignette = uiState.settings.classicVignette,
-                                filmGrainEnabled = uiState.settings.filmGrainEnabled,
-                                customLutUri = uiState.settings.customLutUri,
-                                    aspectRatio = uiState.settings.aspectRatio,
-                                    meteringMode = uiState.settings.meteringMode,
-                                    longExposureSeconds = uiState.longExposureSeconds,
-                                watermarkEnabled = uiState.settings.leicaWatermarkEnabled,
-                                watermarkStyle = uiState.settings.watermarkStyle,
-                                watermarkSignature = uiState.settings.watermarkSignature,
-                                shutterSoundEnabled = uiState.settings.shutterSoundEnabled,
-                                geotaggingEnabled = uiState.settings.geotaggingEnabled,
-                                onSaved = { info ->
-                                    runOnUiThread { uiState = uiState.copy(burstShotCount = count, lastCapturedInfo = "Burst #$count: $info") }
+                            val shotNo = count
+                            triggerPhotoCapture(
+                                bracketing = false,
+                                applyBokeh = false,
+                                isNight = false,
+                                onResult = { info ->
+                                    runOnUiThread {
+                                        uiState = uiState.copy(burstShotCount = shotNo, lastCapturedInfo = "Burst #$shotNo: $info")
+                                    }
                                 }
                             )
                             delay(250L)
@@ -237,32 +274,9 @@ class MainActivity : ComponentActivity() {
                     val sec = uiState.settings.intervalTimer.seconds
                     if (uiState.intervalRunning && sec > 0) {
                         while (uiState.intervalRunning) {
-                            if (uiState.settings.shutterSoundEnabled) com.falasyam.leiwa.camera.audio.LeicaShutterSoundPlayer.play(uiState.settings.leicaShutterSoundType)
-                                cameraManager.capturePhoto(
-                                look = uiState.activeLook,
-                                lens = uiState.activeLens,
-                                format = uiState.settings.captureFormat,
-                                isManual = uiState.isManualMode,
-                                iso = uiState.iso,
-                                shutterDenominator = uiState.shutterSpeedDenominator,
-                                focusDistance = uiState.focusDistance,
-                                whiteBalanceKelvin = uiState.whiteBalanceKelvin,
-                                bracketingEnabled = false,
-                                applyPortraitBokeh = uiState.currentMode == CameraMode.POTRET && uiState.settings.bokehSimulation,
-                                portraitAperture = uiState.portraitAperture,
-                                isNightMode = uiState.currentMode == CameraMode.MALAM,
-                                classicVignette = uiState.settings.classicVignette,
-                                filmGrainEnabled = uiState.settings.filmGrainEnabled,
-                                customLutUri = uiState.settings.customLutUri,
-                                    aspectRatio = uiState.settings.aspectRatio,
-                                    meteringMode = uiState.settings.meteringMode,
-                                    longExposureSeconds = uiState.longExposureSeconds,
-                                watermarkEnabled = uiState.settings.leicaWatermarkEnabled,
-                                watermarkStyle = uiState.settings.watermarkStyle,
-                                watermarkSignature = uiState.settings.watermarkSignature,
-                                shutterSoundEnabled = uiState.settings.shutterSoundEnabled,
-                                geotaggingEnabled = uiState.settings.geotaggingEnabled,
-                                onSaved = { info ->
+                            triggerPhotoCapture(
+                                bracketing = false,
+                                onResult = { info ->
                                     runOnUiThread {
                                         uiState = uiState.copy(
                                             lastCapturedInfo = "TL #${uiState.intervalShotCount + 1}: $info",
@@ -283,35 +297,7 @@ class MainActivity : ComponentActivity() {
                         val next = uiState.timerCountdown - 1
                         uiState = uiState.copy(timerCountdown = next)
                         if (next == 0) {
-                            if (uiState.settings.shutterSoundEnabled) com.falasyam.leiwa.camera.audio.LeicaShutterSoundPlayer.play(uiState.settings.leicaShutterSoundType)
-                                cameraManager.capturePhoto(
-                                look = uiState.activeLook,
-                                lens = uiState.activeLens,
-                                format = uiState.settings.captureFormat,
-                                isManual = uiState.isManualMode,
-                                iso = uiState.iso,
-                                shutterDenominator = uiState.shutterSpeedDenominator,
-                                focusDistance = uiState.focusDistance,
-                                whiteBalanceKelvin = uiState.whiteBalanceKelvin,
-                                bracketingEnabled = uiState.bracketingEnabled,
-                                applyPortraitBokeh = uiState.currentMode == CameraMode.POTRET && uiState.settings.bokehSimulation,
-                                portraitAperture = uiState.portraitAperture,
-                                isNightMode = uiState.currentMode == CameraMode.MALAM,
-                                classicVignette = uiState.settings.classicVignette,
-                                filmGrainEnabled = uiState.settings.filmGrainEnabled,
-                                    customLutUri = uiState.settings.customLutUri,
-                                    aspectRatio = uiState.settings.aspectRatio,
-                                    meteringMode = uiState.settings.meteringMode,
-                                    longExposureSeconds = uiState.longExposureSeconds,
-                                watermarkEnabled = uiState.settings.leicaWatermarkEnabled,
-                                    watermarkStyle = uiState.settings.watermarkStyle,
-                                    watermarkSignature = uiState.settings.watermarkSignature,
-                                shutterSoundEnabled = uiState.settings.shutterSoundEnabled,
-                                geotaggingEnabled = uiState.settings.geotaggingEnabled,
-                                onSaved = { info ->
-                                    runOnUiThread { uiState = uiState.copy(lastCapturedInfo = info) }
-                                }
-                            )
+                            triggerPhotoCapture()
                         }
                     }
                 }
@@ -470,79 +456,24 @@ class MainActivity : ComponentActivity() {
                                         }
                                     )
                                 }
+                            } else if (uiState.currentMode == CameraMode.PANORAMA) {
+                                capturePanoramaFrame()
                             } else if (uiState.selfTimer != SelfTimerOption.OFF && uiState.timerCountdown == 0) {
                                 uiState = uiState.copy(timerCountdown = uiState.selfTimer.seconds)
                             } else if (uiState.lensFacing == CameraLensFacing.FRONT && uiState.flashEnabled) {
                                 coroutineScope.launch {
                                     uiState = uiState.copy(isFrontFlashActive = true)
                                     delay(350L)
-                                    if (uiState.settings.shutterSoundEnabled) com.falasyam.leiwa.camera.audio.LeicaShutterSoundPlayer.play(uiState.settings.leicaShutterSoundType)
-                                cameraManager.capturePhoto(
-                                        look = uiState.activeLook,
-                                        lens = uiState.activeLens,
-                                        format = uiState.settings.captureFormat,
-                                        isManual = uiState.isManualMode,
-                                        iso = uiState.iso,
-                                        shutterDenominator = uiState.shutterSpeedDenominator,
-                                        focusDistance = uiState.focusDistance,
-                                        whiteBalanceKelvin = uiState.whiteBalanceKelvin,
-                                        bracketingEnabled = uiState.bracketingEnabled,
-                                        applyPortraitBokeh = uiState.currentMode == CameraMode.POTRET && uiState.settings.bokehSimulation,
-                                        portraitAperture = uiState.portraitAperture,
-                                        isNightMode = uiState.currentMode == CameraMode.MALAM,
-                                        classicVignette = uiState.settings.classicVignette,
-                                        filmGrainEnabled = uiState.settings.filmGrainEnabled,
-                                        customLutUri = uiState.settings.customLutUri,
-                                        aspectRatio = uiState.settings.aspectRatio,
-                                        meteringMode = uiState.settings.meteringMode,
-                                        longExposureSeconds = uiState.longExposureSeconds,
-                                        watermarkEnabled = uiState.settings.leicaWatermarkEnabled,
-                                        watermarkStyle = uiState.settings.watermarkStyle,
-                                        watermarkSignature = uiState.settings.watermarkSignature,
-                                        shutterSoundEnabled = uiState.settings.shutterSoundEnabled,
-                                        geotaggingEnabled = uiState.settings.geotaggingEnabled,
-                                        onSaved = { info -> runOnUiThread { uiState = uiState.copy(lastCapturedInfo = info, isFrontFlashActive = false) } }
+                                    triggerPhotoCapture(
+                                        onResult = { info ->
+                                            runOnUiThread {
+                                                uiState = uiState.copy(lastCapturedInfo = info, isFrontFlashActive = false)
+                                            }
+                                        }
                                     )
                                 }
                             } else {
-                                if (uiState.settings.shutterSoundEnabled) com.falasyam.leiwa.camera.audio.LeicaShutterSoundPlayer.play(uiState.settings.leicaShutterSoundType)
-                                cameraManager.capturePhoto(
-                                    look = uiState.activeLook,
-                                    lens = uiState.activeLens,
-                                    format = uiState.settings.captureFormat,
-                                    isManual = uiState.isManualMode,
-                                    iso = uiState.iso,
-                                    shutterDenominator = uiState.shutterSpeedDenominator,
-                                    focusDistance = uiState.focusDistance,
-                                    whiteBalanceKelvin = uiState.whiteBalanceKelvin,
-                                    bracketingEnabled = uiState.bracketingEnabled,
-                                    applyPortraitBokeh = uiState.currentMode == CameraMode.POTRET && uiState.settings.bokehSimulation,
-                                    portraitAperture = uiState.portraitAperture,
-                                    isNightMode = uiState.currentMode == CameraMode.MALAM,
-                                    classicVignette = uiState.settings.classicVignette,
-                                    filmGrainEnabled = uiState.settings.filmGrainEnabled,
-                                    customLutUri = uiState.settings.customLutUri,
-                                    aspectRatio = uiState.settings.aspectRatio,
-                                    meteringMode = uiState.settings.meteringMode,
-                                    longExposureSeconds = uiState.longExposureSeconds,
-                                    watermarkEnabled = uiState.settings.leicaWatermarkEnabled,
-                                    watermarkStyle = uiState.settings.watermarkStyle,
-                                    watermarkSignature = uiState.settings.watermarkSignature,
-                                    watermarkFrameColor = uiState.settings.watermarkFrameColor,
-                                    watermarkPosition = uiState.settings.watermarkPosition,
-                                    watermarkFontStyle = uiState.settings.watermarkFontStyle,
-                                    toneCurveEnabled = uiState.settings.toneCurveEnabled,
-                                    vintageHalationEnabled = uiState.settings.vintageHalationEnabled,
-                                    vintageSwirlyBokehEnabled = uiState.settings.vintageSwirlyBokehEnabled,
-                                    lensDistortionCorrection = uiState.settings.lensDistortionCorrection,
-                                    shutterSoundEnabled = uiState.settings.shutterSoundEnabled,
-                                    geotaggingEnabled = uiState.settings.geotaggingEnabled,
-                                    onSaved = { info ->
-                                        runOnUiThread {
-                                            uiState = uiState.copy(lastCapturedInfo = info)
-                                        }
-                                    }
-                                )
+                                triggerPhotoCapture()
                             }
                         },
                         onOpenSettings = { currentScreen = "settings" },
@@ -639,12 +570,27 @@ class MainActivity : ComponentActivity() {
                             uiState = uiState.copy(settings = updated)
                             coroutineScope.launch { settingsRepo.saveSettings(updated) }
                         },
-                        onGlSurfaceReady = { surfaceTexture ->
-                            cameraManager.setGlSurfaceTexture(surfaceTexture)
-                            uiState = uiState.copy(
-                                supportedVideoProfiles = cameraManager.getSupportedVideoProfiles(),
-                                sensorDiagnostics = cameraManager.getSensorDiagnostics()
-                            )
+                        latestThumbnail = latestThumbnail,
+                        panoramaFrameCount = panoramaFrames.size,
+                        onPanoramaCaptureFrame = { capturePanoramaFrame() },
+                        onPanoramaStitch = {
+                            if (panoramaFrames.size >= 2) {
+                                val framesCopy = panoramaFrames.toList()
+                                panoramaFrames.clear()
+                                uiState = uiState.copy(lastCapturedInfo = "Menggabungkan ${framesCopy.size} frame panorama...")
+                                coroutineScope.launch {
+                                    val savedName = withContext(Dispatchers.IO) {
+                                        com.falasyam.leiwa.camera.PanoramaStitcher.stitchHorizontalAndSave(this@MainActivity, framesCopy)
+                                    }
+                                    uiState = uiState.copy(
+                                        lastCapturedInfo = if (savedName != null) "Panorama tersimpan: $savedName" else "Gagal menggabungkan panorama"
+                                    )
+                                }
+                            }
+                        },
+                        onPanoramaReset = {
+                            panoramaFrames.clear()
+                            uiState = uiState.copy(lastCapturedInfo = "Frame panorama direset")
                         },
                         onAspectRatioChange = { ratio ->
                             val updated = uiState.settings.copy(aspectRatio = ratio)
@@ -667,7 +613,6 @@ class MainActivity : ComponentActivity() {
                             uiState = uiState.copy(settings = updated, lastCapturedInfo = "Video: ${profile.label}")
                             coroutineScope.launch { settingsRepo.saveSettings(updated) }
                         },
-                        latestThumbnail = latestThumbnail,
                         onSaveRecipe = { recipeName ->
                             val newRecipe = CameraRecipe(
                                 id = "custom_${System.currentTimeMillis()}",
