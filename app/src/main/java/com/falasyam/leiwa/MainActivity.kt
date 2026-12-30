@@ -83,6 +83,14 @@ class MainActivity : ComponentActivity() {
                 }
                 var currentScreen by remember { mutableStateOf("camera") }
                 var editingUri by remember { mutableStateOf<Uri?>(null) }
+
+                androidx.activity.compose.BackHandler(enabled = currentScreen != "camera") {
+                    currentScreen = when (currentScreen) {
+                        "about" -> "settings"
+                        "darkroom" -> "gallery"
+                        else -> "camera"
+                    }
+                }
                 var latestThumbnail by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
                 val panoramaFrames = remember { mutableStateListOf<android.graphics.Bitmap>() }
 

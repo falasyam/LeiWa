@@ -234,6 +234,13 @@ object ColorGrading {
         return result
     }
 
+    private fun fitTextSize(paint: Paint, text: String, preferredSize: Float, maxWidth: Float, minSize: Float = 12f): Float {
+        paint.textSize = preferredSize
+        val measured = paint.measureText(text)
+        if (measured <= maxWidth || measured <= 0f) return preferredSize
+        return (preferredSize * (maxWidth / measured)).coerceAtLeast(minSize)
+    }
+
     fun addCustomLeicaWatermark(
         source: Bitmap,
         lensLabel: String,
@@ -243,7 +250,8 @@ object ColorGrading {
         position: WatermarkPosition = WatermarkPosition.BOTTOM,
         fontStyle: WatermarkFontStyle = WatermarkFontStyle.CLASSIC_SERIF
     ): Bitmap {
-        val barH = (source.height * 0.11f).toInt().coerceAtLeast(110)
+        val shortSide = minOf(source.width, source.height).toFloat()
+        val barH = (shortSide * 0.085f).toInt().coerceIn(72, 220)
         val out = Bitmap.createBitmap(source.width, source.height + barH, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
         val bg = when (frameColor) {
@@ -261,16 +269,26 @@ object ColorGrading {
             WatermarkFontStyle.MODERN_SANS -> Typeface.SANS_SERIF
             WatermarkFontStyle.MONO_TYPEWRITER -> Typeface.MONOSPACE
         }
+        val padX = source.width * 0.04f
+        val gap = source.width * 0.04f
+        val meta = "$lensLabel  •  $lookLabel"
+        val baseSize = (barH * 0.25f).coerceIn(14f, source.width * 0.032f)
         val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = fg
-            textSize = (barH * 0.28f).coerceAtLeast(22f)
+            textSize = baseSize
             typeface = Typeface.create(tf, Typeface.BOLD)
         }
-        val barCenterY = if (position == WatermarkPosition.TOP) barH * 0.6f else source.height + barH * 0.6f
-        canvas.drawText(signature, (source.width * 0.04f), barCenterY, textPaint)
-        val meta = "$lensLabel  •  $lookLabel"
+        val usableW = (source.width - padX * 2f - gap).coerceAtLeast(100f)
+        val combinedW = textPaint.measureText(signature) + textPaint.measureText(meta)
+        if (combinedW > usableW && combinedW > 0f) {
+            textPaint.textSize = (baseSize * (usableW / combinedW)).coerceAtLeast(12f)
+        }
+        val fm = textPaint.fontMetrics
+        val barCenterY = if (position == WatermarkPosition.TOP) barH / 2f else source.height + barH / 2f
+        val baselineY = barCenterY - (fm.ascent + fm.descent) / 2f
+        canvas.drawText(signature, padX, baselineY, textPaint)
         val metaW = textPaint.measureText(meta)
-        canvas.drawText(meta, source.width - metaW - (source.width * 0.04f), barCenterY, textPaint)
+        canvas.drawText(meta, source.width - metaW - padX, baselineY, textPaint)
         return out
     }
 
@@ -284,17 +302,19 @@ object ColorGrading {
         style: WatermarkStyle = WatermarkStyle.WHITE_BAR,
         signature: String = "Shot on LeiWa"
     ): Bitmap {
+        val shortSide = minOf(source.width, source.height).toFloat()
         if (style == WatermarkStyle.MINIMAL_CORNER) {
             val result = source.copy(Bitmap.Config.ARGB_8888, true)
             val canvas = Canvas(result)
-            val pad = source.width * 0.04f
+            val pad = shortSide * 0.04f
+            val text = "$signature • $lensLabel • f/${"%.1f".format(aperture)} • 1/${shutterDenominator}s • ISO $iso"
             val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.WHITE
-                textSize = (source.height * 0.022f).coerceAtLeast(24f)
-                setShadowLayer(6f, 0f, 2f, Color.BLACK)
+                setShadowLayer(4f, 0f, 2f, Color.BLACK)
                 typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             }
-            val text = "$signature • $lensLabel • f/${"%.1f".format(aperture)} • 1/${shutterDenominator}s • ISO $iso"
+            val preferred = (shortSide * 0.022f).coerceIn(14f, 44f)
+            paint.textSize = fitTextSize(paint, text, preferred, (source.width - pad * 2f).coerceAtLeast(100f))
             canvas.drawText(text, pad, source.height - pad, paint)
             return result
         }
@@ -302,44 +322,65 @@ object ColorGrading {
         val bgColor = if (isDark) Color.parseColor("#0D0D0D") else Color.WHITE
         val primaryTextColor = if (isDark) Color.WHITE else Color.parseColor("#111111")
         val secondaryTextColor = if (isDark) Color.parseColor("#A0A0A5") else Color.parseColor("#666666")
-        val barHeight = (source.height * 0.085f).toInt().coerceIn(90, 260)
+        val barHeight = (shortSide * 0.082f).toInt().coerceIn(72, 220)
         val result = Bitmap.createBitmap(source.width, source.height + barHeight, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(result)
         canvas.drawColor(bgColor)
         canvas.drawBitmap(source, 0f, 0f, null)
 
-        val padX = source.width * 0.045f
+        val padX = source.width * 0.04f
         val centerY = source.height + barHeight / 2f
 
         // Red dot logo
-        val dotRadius = barHeight * 0.19f
+        val dotRadius = (barHeight * 0.17f).coerceAtMost(source.width * 0.022f)
         val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#E30613") }
         canvas.drawCircle(padX + dotRadius, centerY, dotRadius, dotPaint)
 
-        // Title text (Lens Name)
-        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = primaryTextColor
-            textSize = barHeight * 0.24f
-            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-        }
-        canvas.drawText(lensLabel, padX + dotRadius * 2.8f, centerY - barHeight * 0.04f, titlePaint)
-
-        val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = secondaryTextColor
-            textSize = barHeight * 0.16f
-            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
-        }
-        canvas.drawText("$signature • $lookName", padX + dotRadius * 2.8f, centerY + barHeight * 0.22f, subPaint)
+        val leftStartX = padX + dotRadius * 2.7f
+        val rightMaxW = (source.width - padX) * 0.44f
+        val leftMaxW = (source.width - padX - leftStartX - rightMaxW - source.width * 0.025f).coerceAtLeast(80f)
 
         // Right EXIF specs
         val exifText = "f/${"%.1f".format(aperture)}  •  1/${shutterDenominator}s  •  ISO $iso"
         val exifPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = primaryTextColor
-            textSize = barHeight * 0.20f
             textAlign = Paint.Align.RIGHT
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
         }
-        canvas.drawText(exifText, source.width - padX, centerY + barHeight * 0.07f, exifPaint)
+        exifPaint.textSize = fitTextSize(
+            exifPaint, exifText,
+            (barHeight * 0.18f).coerceIn(13f, source.width * 0.026f),
+            rightMaxW
+        )
+        val actualRightW = exifPaint.measureText(exifText)
+        val availableLeftW = (source.width - padX - leftStartX - actualRightW - source.width * 0.03f).coerceAtLeast(80f)
+
+        // Title text (Lens Name)
+        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = primaryTextColor
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+        titlePaint.textSize = fitTextSize(
+            titlePaint, lensLabel,
+            (barHeight * 0.22f).coerceIn(14f, source.width * 0.032f),
+            maxOf(leftMaxW, availableLeftW)
+        )
+        canvas.drawText(lensLabel, leftStartX, centerY - barHeight * 0.05f, titlePaint)
+
+        val subText = "$signature • $lookName"
+        val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = secondaryTextColor
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+        }
+        subPaint.textSize = fitTextSize(
+            subPaint, subText,
+            (barHeight * 0.15f).coerceIn(11f, source.width * 0.022f),
+            maxOf(leftMaxW, availableLeftW)
+        )
+        canvas.drawText(subText, leftStartX, centerY + barHeight * 0.21f, subPaint)
+
+        val exifFm = exifPaint.fontMetrics
+        canvas.drawText(exifText, source.width - padX, centerY - (exifFm.ascent + exifFm.descent) / 2f, exifPaint)
 
         return result
     }
