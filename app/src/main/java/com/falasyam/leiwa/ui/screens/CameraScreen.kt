@@ -731,8 +731,8 @@ fun CameraScreen(
                                 val curX = i * stepX
                                 val curY = size.height - bins[i].coerceIn(0f, 1f) * size.height
                                 val midX = (prevX + curX) * 0.5f
-                                linePath.quadraticTo(prevX, prevY, midX, (prevY + curY) * 0.5f)
-                                fillPath.quadraticTo(prevX, prevY, midX, (prevY + curY) * 0.5f)
+                                linePath.quadraticBezierTo(prevX, prevY, midX, (prevY + curY) * 0.5f)
+                                fillPath.quadraticBezierTo(prevX, prevY, midX, (prevY + curY) * 0.5f)
                             }
                             val lastY = size.height - bins.last().coerceIn(0f, 1f) * size.height
                             linePath.lineTo(size.width, lastY)
