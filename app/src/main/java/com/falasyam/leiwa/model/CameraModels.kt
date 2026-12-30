@@ -108,7 +108,10 @@ enum class WatermarkStyle(val label: String) {
     WHITE_BAR("Putih Klasik"),
     BLACK_BAR("Hitam Matte"),
     MINIMAL_CORNER("Pojok Minimalis"),
-    GALLERY_FRAME("Leica Gallery")
+    GALLERY_FRAME("Leica Gallery"),
+    RED_LINE("Red Line M"),
+    CREAM_FILM("Krem Analog"),
+    GLASS_OVERLAY("Film Stamp")
 }
 
 enum class MonochromOpticalFilter(val label: String) {

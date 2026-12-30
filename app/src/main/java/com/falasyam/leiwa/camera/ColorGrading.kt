@@ -730,15 +730,63 @@ object ColorGrading {
             canvas.drawText(exifText, outW - padX, centerY - (eFm.ascent + eFm.descent) / 2f, exifPaint)
             return result
         }
-        val isDark = style == WatermarkStyle.BLACK_BAR
-        val bgColor = if (isDark) Color.parseColor("#0D0D0D") else Color.WHITE
-        val primaryTextColor = if (isDark) Color.WHITE else Color.parseColor("#111111")
-        val secondaryTextColor = if (isDark) Color.parseColor("#A0A0A5") else Color.parseColor("#666666")
+        if (style == WatermarkStyle.GLASS_OVERLAY) {
+            val result = source.copy(Bitmap.Config.ARGB_8888, true)
+            val canvas = Canvas(result)
+            val pad = shortSide * 0.036f
+            val stampH = (shortSide * 0.056f).coerceIn(48f, 140f)
+            val stampText = "$signature  •  f/${"%.1f".format(aperture)}  1/${shutterDenominator}s  ISO $iso"
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            }
+            paint.textSize = fitTextSize(paint, stampText, (stampH * 0.30f).coerceIn(13f, 34f), (source.width - pad * 4f).coerceAtLeast(100f))
+            val textW = paint.measureText(stampText)
+            val dotR = stampH * 0.14f
+            val boxW = textW + dotR * 2.8f + stampH * 0.8f
+            val left = pad
+            val top = source.height - pad - stampH
+            val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(145, 14, 14, 16) }
+            canvas.drawRoundRect(RectF(left, top, left + boxW, top + stampH), stampH * 0.22f, stampH * 0.22f, bgPaint)
+            val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(90, 255, 255, 255)
+                this.style = Paint.Style.STROKE
+                strokeWidth = 1.5f
+            }
+            canvas.drawRoundRect(RectF(left, top, left + boxW, top + stampH), stampH * 0.22f, stampH * 0.22f, borderPaint)
+            val cy = top + stampH / 2f
+            canvas.drawCircle(left + stampH * 0.38f + dotR, cy, dotR, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#E30613") })
+            val fm = paint.fontMetrics
+            canvas.drawText(stampText, left + stampH * 0.38f + dotR * 2.8f, cy - (fm.ascent + fm.descent) / 2f, paint)
+            return result
+        }
+        val isDark = style == WatermarkStyle.BLACK_BAR || style == WatermarkStyle.RED_LINE
+        val isCream = style == WatermarkStyle.CREAM_FILM
+        val bgColor = when {
+            isDark -> Color.parseColor("#0D0D0D")
+            isCream -> Color.parseColor("#F4EFE2")
+            else -> Color.WHITE
+        }
+        val primaryTextColor = when {
+            isDark -> Color.WHITE
+            isCream -> Color.parseColor("#2A2622")
+            else -> Color.parseColor("#111111")
+        }
+        val secondaryTextColor = when {
+            isDark -> Color.parseColor("#A0A0A5")
+            isCream -> Color.parseColor("#736B60")
+            else -> Color.parseColor("#666666")
+        }
         val barHeight = (shortSide * 0.082f).toInt().coerceIn(72, 220)
         val result = Bitmap.createBitmap(source.width, source.height + barHeight, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(result)
         canvas.drawColor(bgColor)
         canvas.drawBitmap(source, 0f, 0f, null)
+        if (style == WatermarkStyle.RED_LINE) {
+            val linePaint = Paint().apply { color = Color.parseColor("#E30613") }
+            val lineH = (shortSide * 0.004f).coerceAtLeast(3f)
+            canvas.drawRect(0f, source.height.toFloat(), source.width.toFloat(), source.height + lineH, linePaint)
+        }
 
         val padX = source.width * 0.04f
         val centerY = source.height + barHeight / 2f
