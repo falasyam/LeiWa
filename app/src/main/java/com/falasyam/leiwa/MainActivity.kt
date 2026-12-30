@@ -525,7 +525,7 @@ class MainActivity : ComponentActivity() {
                         onTapToFocus = { nx, ny ->
                             val lock = !uiState.aeLocked
                             uiState = uiState.copy(focusPoint = Pair(nx, ny), aeLocked = lock)
-                            cameraManager.tapToFocus(nx, ny, lock)
+                            cameraManager.tapToFocus(nx, ny, lock, uiState.settings.meteringMode)
                         },
                         onApplyRecipe = { recipe ->
                             uiState = uiState.copy(
@@ -599,6 +599,12 @@ class MainActivity : ComponentActivity() {
                         onPanoramaReset = {
                             panoramaFrames.clear()
                             uiState = uiState.copy(lastCapturedInfo = "Frame panorama direset")
+                        },
+                        onToggleGrain = {
+                            val next = !uiState.settings.filmGrainEnabled
+                            val updated = uiState.settings.copy(filmGrainEnabled = next, viewfinderGrainEnabled = next)
+                            uiState = uiState.copy(settings = updated, lastCapturedInfo = if (next) "Film Grain ON" else "Film Grain OFF")
+                            coroutineScope.launch { settingsRepo.saveSettings(updated) }
                         },
                         onAspectRatioChange = { ratio ->
                             val updated = uiState.settings.copy(aspectRatio = ratio)

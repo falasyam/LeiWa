@@ -91,7 +91,8 @@ fun CameraScreen(
     panoramaFrameCount: Int = 0,
     onPanoramaCaptureFrame: () -> Unit = {},
     onPanoramaStitch: () -> Unit = {},
-    onPanoramaReset: () -> Unit = {}
+    onPanoramaReset: () -> Unit = {},
+    onToggleGrain: () -> Unit = {}
 ) {
     val haptics = LocalHapticFeedback.current
     var managingRecipe by remember { mutableStateOf<CameraRecipe?>(null) }
@@ -388,19 +389,27 @@ fun CameraScreen(
                     }
                 }
 
-                // Framelines Leica M
+                // Framelines Leica M (dynamically scaled for 28 / 35 / 50 / 75 / 90mm)
                 if (state.settings.framelinesEnabled) {
-                    val m = 28.dp.toPx()
-                    val len = 32.dp.toPx()
-                    val color = Color.White.copy(alpha = 0.7f)
-                    drawLine(color, Offset(m, m), Offset(m + len, m), strokeWidth = 2f)
-                    drawLine(color, Offset(m, m), Offset(m, m + len), strokeWidth = 2f)
-                    drawLine(color, Offset(size.width - m, m), Offset(size.width - m - len, m), strokeWidth = 2f)
-                    drawLine(color, Offset(size.width - m, m), Offset(size.width - m, m + len), strokeWidth = 2f)
-                    drawLine(color, Offset(m, size.height - m), Offset(m + len, size.height - m), strokeWidth = 2f)
-                    drawLine(color, Offset(m, size.height - m), Offset(m, size.height - m - len), strokeWidth = 2f)
-                    drawLine(color, Offset(size.width - m, size.height - m), Offset(size.width - m - len, size.height - m), strokeWidth = 2f)
-                    drawLine(color, Offset(size.width - m, size.height - m), Offset(size.width - m, size.height - m - len), strokeWidth = 2f)
+                    val frameScale = (28f / state.activeLens.focalMm.coerceAtLeast(28)).coerceIn(0.32f, 1.0f)
+                    val baseMargin = 20.dp.toPx()
+                    val innerW = (size.width - baseMargin * 2f) * frameScale
+                    val innerH = (size.height - baseMargin * 2f) * frameScale
+                    val left = (size.width - innerW) / 2f
+                    val top = (size.height - innerH) / 2f
+                    val right = left + innerW
+                    val bottom = top + innerH
+                    val len = (30.dp.toPx() * frameScale).coerceAtLeast(14.dp.toPx())
+                    val color = Color.White.copy(alpha = 0.82f)
+                    val strokeW = 2.dp.toPx()
+                    drawLine(color, Offset(left, top), Offset(left + len, top), strokeWidth = strokeW)
+                    drawLine(color, Offset(left, top), Offset(left, top + len), strokeWidth = strokeW)
+                    drawLine(color, Offset(right, top), Offset(right - len, top), strokeWidth = strokeW)
+                    drawLine(color, Offset(right, top), Offset(right, top + len), strokeWidth = strokeW)
+                    drawLine(color, Offset(left, bottom), Offset(left + len, bottom), strokeWidth = strokeW)
+                    drawLine(color, Offset(left, bottom), Offset(left, bottom - len), strokeWidth = strokeW)
+                    drawLine(color, Offset(right, bottom), Offset(right - len, bottom), strokeWidth = strokeW)
+                    drawLine(color, Offset(right, bottom), Offset(right, bottom - len), strokeWidth = strokeW)
                 }
 
                 // Dynamic Horizon Level (Waterpass driven by accelerometer)
@@ -518,45 +527,54 @@ fun CameraScreen(
 
             // Split-Image / Coincident Rangefinder Patch (center of viewfinder)
             if (state.settings.rangefinderPatchEnabled && !state.settings.leicaMdModeEnabled) {
-                val offsetPx = ((state.focusDistance - 0.5f) * 18f)
+                val offsetPx = ((state.focusDistance - 0.5f) * 20f)
+                val isAligned = kotlin.math.abs(offsetPx) < 1.5f
                 Box(
                     modifier = Modifier
                         .align(Alignment.Center)
-                        .size(width = 74.dp, height = 46.dp)
-                        .background(Color(0x28FFF3C4), RoundedCornerShape(4.dp))
+                        .size(width = 76.dp, height = 46.dp)
+                        .background(if (isAligned) Color(0x2830D158) else Color(0x28FFF3C4), RoundedCornerShape(4.dp))
                 ) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         val midY = size.height / 2f
-                        drawRect(LeicaAmber.copy(alpha = 0.7f), style = androidx.compose.ui.graphics.drawscope.Stroke(1.2.dp.toPx()))
-                        drawLine(Color.White.copy(alpha = 0.55f), Offset(size.width / 2f + offsetPx, 2f), Offset(size.width / 2f + offsetPx, midY), 1.5.dp.toPx())
-                        drawLine(LeicaAmber.copy(alpha = 0.9f), Offset(size.width / 2f - offsetPx, midY), Offset(size.width / 2f - offsetPx, size.height - 2f), 1.5.dp.toPx())
+                        val frameColor = if (isAligned) LeicaGreen.copy(alpha = 0.85f) else LeicaAmber.copy(alpha = 0.7f)
+                        drawRect(frameColor, style = androidx.compose.ui.graphics.drawscope.Stroke(1.2.dp.toPx()))
+                        drawLine(Color.White.copy(alpha = 0.75f), Offset(size.width / 2f + offsetPx, 2f), Offset(size.width / 2f + offsetPx, midY), 1.5.dp.toPx())
+                        drawLine(frameColor, Offset(size.width / 2f - offsetPx, midY), Offset(size.width / 2f - offsetPx, size.height - 2f), 1.5.dp.toPx())
                     }
                 }
             }
 
-            // Depth-of-Field (DoF) Scale & Hyperfocal Bar (bottom of viewfinder in PRO/MF)
+            // Depth-of-Field (DoF) Scale & Dynamic Hyperfocal Bar (bottom of viewfinder in PRO/MF)
             if (state.settings.dofScaleEnabled && state.currentMode == CameraMode.PRO && !state.settings.leicaMdModeEnabled) {
+                val fMm = state.activeLens.focalMm.toFloat()
+                val ap = state.activeLens.maxAperture.coerceAtLeast(0.95f)
+                val hyperfocalM = ((fMm * fMm) / (ap * 0.03f)) / 1000f
+                val focusDistM = (0.7f + (1f - state.focusDistance.coerceIn(0f, 1f)) * 9.3f)
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .padding(bottom = 18.dp)
-                        .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+                        .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
                         .padding(horizontal = 12.dp, vertical = 4.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    // Dynamic DoF Scale Indicator Bar (moves with focusDistance & portraitAperture)
                     Box(modifier = Modifier.width(200.dp).height(14.dp)) {
                         Canvas(modifier = Modifier.fillMaxSize()) {
                             val y = size.height / 2f
                             drawLine(LeicaGray.copy(alpha = 0.55f), Offset(0f, y), Offset(size.width, y), 1.5.dp.toPx())
                             val needleX = (state.focusDistance.coerceIn(0f, 1f)) * size.width
-                            val spread = ((state.portraitAperture / 16f) * 38f).coerceIn(10f, 44f)
+                            val spread = ((ap / 8f) * 38f).coerceIn(10f, 44f)
                             drawLine(LeicaAmber.copy(alpha = 0.65f), Offset((needleX - spread).coerceAtLeast(0f), y), Offset((needleX + spread).coerceAtMost(size.width), y), 4.dp.toPx())
                             drawLine(LeicaRed, Offset(needleX, 0f), Offset(needleX, size.height), 2.dp.toPx())
                         }
                     }
                     Text("∞    5m    3m    2m    1.2m    0.7m", color = LeicaAmber, fontSize = 8.sp, letterSpacing = 0.8.sp)
-                    Text("MF: ${"%.2f".format(state.focusDistance)} • LE: ${if (state.longExposureSeconds < 0f) "BULB" else if (state.longExposureSeconds > 0f) "${state.longExposureSeconds.toInt()}s" else "1/${state.shutterSpeedDenominator}s"}", color = LeicaWhite, fontSize = 9.sp)
+                    Text(
+                        "${state.activeLens.focalMm}mm • f/${"%.1f".format(ap)} • H:${"%.1f".format(hyperfocalM)}m • D:${if (focusDistM >= 9.5f) "∞" else "${"%.1f".format(focusDistM)}m"}",
+                        color = LeicaWhite,
+                        fontSize = 9.sp
+                    )
                 }
             }
 
@@ -649,6 +667,49 @@ fun CameraScreen(
                                 .background(if (state.audioLevel > 0.8f) LeicaRed else LeicaGreen)
                         )
                     }
+                }
+            }
+
+            // Quick M-Style Look & Grain Switcher Badge (bottom-end of viewfinder)
+            if (!state.settings.leicaMdModeEnabled) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 10.dp, bottom = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = state.activeLook.displayName.split(" ").last(),
+                        color = LeicaAmber,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(Color.Black.copy(alpha = 0.68f))
+                            .border(1.dp, LeicaBorder, RoundedCornerShape(4.dp))
+                            .clickable {
+                                val quick = listOf(
+                                    LeitzLookProfile.AUTHENTIC,
+                                    LeitzLookProfile.VIBRANT,
+                                    LeitzLookProfile.MONOCHROM,
+                                    LeitzLookProfile.MONOCHROM_HC
+                                )
+                                val nextIdx = (quick.indexOf(state.activeLook) + 1) % quick.size
+                                onLookSelected(quick[nextIdx])
+                            }
+                            .padding(horizontal = 7.dp, vertical = 3.dp)
+                    )
+                    Text(
+                        text = if (state.settings.filmGrainEnabled) "GRN" else "grn",
+                        color = if (state.settings.filmGrainEnabled) LeicaWhite else LeicaGray,
+                        fontSize = 10.sp,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(Color.Black.copy(alpha = 0.68f))
+                            .border(1.dp, if (state.settings.filmGrainEnabled) LeicaRed else LeicaBorder, RoundedCornerShape(4.dp))
+                            .clickable { onToggleGrain() }
+                            .padding(horizontal = 6.dp, vertical = 3.dp)
+                    )
                 }
             }
 
@@ -993,23 +1054,34 @@ private fun ProControlsPanel(
                     .padding(horizontal = 5.dp, vertical = 2.dp)
             )
         }
-        Slider(
-            value = state.iso.toFloat(),
-            onValueChange = { onIsoChanged(it.toInt()) },
-            valueRange = 50f..3200f,
-            colors = SliderDefaults.colors(thumbColor = LeicaRed, activeTrackColor = LeicaAmber)
+        val isoStops = listOf(50, 100, 200, 400, 800, 1600, 3200)
+        val isoIdx = isoStops.indexOfFirst { it >= state.iso }.takeIf { it >= 0 } ?: 1
+        MechanicalDial(
+            title = "ISO",
+            options = isoStops.map { it.toString() },
+            selectedIndex = isoIdx,
+            onSelect = { onIsoChanged(isoStops[it]) }
         )
-        Slider(
-            value = state.shutterSpeedDenominator.toFloat(),
-            onValueChange = { onShutterChanged(it.toInt()) },
-            valueRange = 15f..4000f,
-            colors = SliderDefaults.colors(thumbColor = LeicaRed, activeTrackColor = LeicaWhite)
+        Spacer(Modifier.height(4.dp))
+        val ssStops = listOf(15, 30, 60, 125, 250, 500, 1000, 2000, 4000)
+        val ssIdx = ssStops.indexOfFirst { it >= state.shutterSpeedDenominator }.takeIf { it >= 0 } ?: 4
+        MechanicalDial(
+            title = "Shutter",
+            options = ssStops.map { "1/$it" },
+            selectedIndex = ssIdx,
+            onSelect = { onShutterChanged(ssStops[it]) }
         )
         Slider(
             value = state.whiteBalanceKelvin.toFloat(),
             onValueChange = { onWbChanged(it.toInt()) },
             valueRange = 2800f..8000f,
             colors = SliderDefaults.colors(thumbColor = LeicaAmber, activeTrackColor = LeicaAmber)
+        )
+        Slider(
+            value = state.focusDistance,
+            onValueChange = onFocusChanged,
+            valueRange = 0f..1f,
+            colors = SliderDefaults.colors(thumbColor = LeicaGreen, activeTrackColor = LeicaGreen)
         )
     }
 }

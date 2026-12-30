@@ -546,24 +546,36 @@ class Camera2Manager(
         updatePreview()
     }
 
-    fun tapToFocus(nx: Float, ny: Float, lockAe: Boolean) {
+    fun tapToFocus(nx: Float, ny: Float, lockAe: Boolean, meteringMode: MeteringMode = MeteringMode.MATRIX) {
         val builder = previewRequestBuilder ?: return
         val session = captureSession ?: return
         val rect = sensorArraySize ?: return
 
         val x = (nx.coerceIn(0f, 1f) * rect.width()).toInt()
         val y = (ny.coerceIn(0f, 1f) * rect.height()).toInt()
-        val halfSize = (minOf(rect.width(), rect.height()) * 0.08f).toInt()
-        val meteringRect = MeteringRectangle(
-            (x - halfSize).coerceAtLeast(0),
-            (y - halfSize).coerceAtLeast(0),
-            halfSize * 2,
-            halfSize * 2,
+        val afHalf = (minOf(rect.width(), rect.height()) * 0.08f).toInt()
+        val aeHalf = when (meteringMode) {
+            MeteringMode.SPOT -> (minOf(rect.width(), rect.height()) * 0.05f).toInt()
+            MeteringMode.CENTER_WEIGHTED -> (minOf(rect.width(), rect.height()) * 0.16f).toInt()
+            MeteringMode.MATRIX -> (minOf(rect.width(), rect.height()) * 0.12f).toInt()
+        }
+        val afRect = MeteringRectangle(
+            (x - afHalf).coerceAtLeast(0),
+            (y - afHalf).coerceAtLeast(0),
+            afHalf * 2,
+            afHalf * 2,
+            MeteringRectangle.METERING_WEIGHT_MAX
+        )
+        val aeRect = MeteringRectangle(
+            (x - aeHalf).coerceAtLeast(0),
+            (y - aeHalf).coerceAtLeast(0),
+            aeHalf * 2,
+            aeHalf * 2,
             MeteringRectangle.METERING_WEIGHT_MAX
         )
 
-        builder.set(CaptureRequest.CONTROL_AF_REGIONS, arrayOf(meteringRect))
-        builder.set(CaptureRequest.CONTROL_AE_REGIONS, arrayOf(meteringRect))
+        builder.set(CaptureRequest.CONTROL_AF_REGIONS, arrayOf(afRect))
+        builder.set(CaptureRequest.CONTROL_AE_REGIONS, arrayOf(aeRect))
         builder.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_AUTO)
         builder.set(CaptureRequest.CONTROL_AF_TRIGGER, CameraMetadata.CONTROL_AF_TRIGGER_START)
         builder.set(CaptureRequest.CONTROL_AE_LOCK, lockAe)

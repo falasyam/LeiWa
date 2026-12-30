@@ -13,19 +13,178 @@ import kotlin.random.Random
 
 object ColorGrading {
     fun buildColorMatrix(look: LeitzLookProfile): ColorMatrix {
-        val satMatrix = ColorMatrix().apply { setSaturation(look.saturation) }
-        val c = look.contrast
-        val t = (-0.5f * c + 0.5f) * 255f
-        val contrastMatrix = ColorMatrix(
-            floatArrayOf(
-                c, 0f, 0f, 0f, t,
-                0f, c, 0f, 0f, t,
-                0f, 0f, c, 0f, t,
-                0f, 0f, 0f, 1f, 0f
-            )
-        )
-        satMatrix.postConcat(contrastMatrix)
-        return satMatrix
+        val cm = when (look) {
+            LeitzLookProfile.AUTHENTIC -> {
+                // Signature Leica Authentic: rich deep blacks, warm-neutral skin, slight cool shadows
+                ColorMatrix().apply { setSaturation(0.92f) }.also {
+                    it.postConcat(
+                        ColorMatrix(
+                            floatArrayOf(
+                                1.13f, 0f, 0f, 0f, -15f,
+                                0f, 1.12f, 0f, 0f, -16f,
+                                0f, 0f, 1.10f, 0f, -10f,
+                                0f, 0f, 0f, 1f, 0f
+                            )
+                        )
+                    )
+                }
+            }
+            LeitzLookProfile.VIBRANT -> {
+                // Leica Vibrant: deeper blues/reds, natural warm skin without orange cast
+                ColorMatrix().apply { setSaturation(1.16f) }.also {
+                    it.postConcat(
+                        ColorMatrix(
+                            floatArrayOf(
+                                1.17f, 0f, 0f, 0f, -20f,
+                                0f, 1.15f, 0f, 0f, -19f,
+                                0f, 0f, 1.20f, 0f, -22f,
+                                0f, 0f, 0f, 1f, 0f
+                            )
+                        )
+                    )
+                }
+            }
+            LeitzLookProfile.MONOCHROM -> {
+                // Leica M Monochrom with Orange optical filter weighting (darker skies, luminous skin)
+                ColorMatrix(
+                    floatArrayOf(
+                        0.48f, 0.42f, 0.10f, 0f, 0f,
+                        0.48f, 0.42f, 0.10f, 0f, 0f,
+                        0.48f, 0.42f, 0.10f, 0f, 0f,
+                        0f, 0f, 0f, 1f, 0f
+                    )
+                ).also {
+                    it.postConcat(
+                        ColorMatrix(
+                            floatArrayOf(
+                                1.28f, 0f, 0f, 0f, -34f,
+                                0f, 1.28f, 0f, 0f, -34f,
+                                0f, 0f, 1.28f, 0f, -34f,
+                                0f, 0f, 0f, 1f, 0f
+                            )
+                        )
+                    )
+                }
+            }
+            LeitzLookProfile.MONOCHROM_HC -> {
+                // Monochrom High Contrast with Red optical filter weighting (dramatic street B&W)
+                ColorMatrix(
+                    floatArrayOf(
+                        0.66f, 0.28f, 0.06f, 0f, 0f,
+                        0.66f, 0.28f, 0.06f, 0f, 0f,
+                        0.66f, 0.28f, 0.06f, 0f, 0f,
+                        0f, 0f, 0f, 1f, 0f
+                    )
+                ).also {
+                    it.postConcat(
+                        ColorMatrix(
+                            floatArrayOf(
+                                1.56f, 0f, 0f, 0f, -72f,
+                                0f, 1.56f, 0f, 0f, -72f,
+                                0f, 0f, 1.56f, 0f, -72f,
+                                0f, 0f, 0f, 1f, 0f
+                            )
+                        )
+                    )
+                }
+            }
+            LeitzLookProfile.CINE_CLASSIC -> {
+                // Leitz Cine Classic: teal-cool shadows with subtly warm highlights
+                ColorMatrix().apply { setSaturation(0.84f) }.also {
+                    it.postConcat(
+                        ColorMatrix(
+                            floatArrayOf(
+                                1.12f, 0f, 0f, 0f, -12f,
+                                0f, 1.10f, 0f, 0f, -10f,
+                                0f, 0f, 1.07f, 0f, -4f,
+                                0f, 0f, 0f, 1f, 0f
+                            )
+                        )
+                    )
+                }
+            }
+            LeitzLookProfile.L_LOG -> {
+                // Flat L-Log profile with lifted blacks and gentle highlight roll-off
+                ColorMatrix().apply { setSaturation(0.65f) }.also {
+                    it.postConcat(
+                        ColorMatrix(
+                            floatArrayOf(
+                                0.78f, 0f, 0f, 0f, 28f,
+                                0f, 0.78f, 0f, 0f, 28f,
+                                0f, 0f, 0.78f, 0f, 28f,
+                                0f, 0f, 0f, 1f, 0f
+                            )
+                        )
+                    )
+                }
+            }
+        }
+        return cm
+    }
+
+    /**
+     * Applies soft highlight roll-off and subtle Leica 3D Pop micro-contrast clarity
+     * on a fast pass so mid-tone textures stand out without harsh digital sharpening.
+     */
+    private fun applyHighlightRollOffAndMicroContrast(bitmap: Bitmap, strength: Float = 0.22f) {
+        val w = bitmap.width
+        val h = bitmap.height
+        val px = IntArray(w * h)
+        bitmap.getPixels(px, 0, w, 0, 0, w, h)
+
+        val lut = IntArray(256) { v ->
+            val x = v / 255f
+            // Soft S-curve shadow depth + gentle shoulder highlight roll-off
+            val sCurve = if (x < 0.72f) {
+                x - 0.04f * kotlin.math.sin(x * Math.PI).toFloat() * (1f - x)
+            } else {
+                val t = (x - 0.72f) / 0.28f
+                0.72f + 0.26f * (t - 0.22f * t * t)
+            }
+            (sCurve * 255f).toInt().coerceIn(0, 255)
+        }
+
+        for (i in px.indices) {
+            val p = px[i]
+            val r = lut[(p shr 16) and 0xFF]
+            val g = lut[(p shr 8) and 0xFF]
+            val b = lut[p and 0xFF]
+            px[i] = Color.rgb(r, g, b)
+        }
+
+        // Fast horizontal+vertical 3D pop (subtle mid-tone micro-contrast) on interior pixels
+        val out = px.clone()
+        val k = strength.coerceIn(0.05f, 0.4f)
+        for (y in 2 until h - 2) {
+            val row = y * w
+            for (x in 2 until w - 2) {
+                val idx = row + x
+                val c = px[idx]
+                val n = px[idx - w * 2]
+                val s = px[idx + w * 2]
+                val l = px[idx - 2]
+                val rt = px[idx + 2]
+
+                val cR = (c shr 16) and 0xFF
+                val cG = (c shr 8) and 0xFF
+                val cB = c and 0xFF
+
+                val avgR = (((n shr 16) and 0xFF) + ((s shr 16) and 0xFF) + ((l shr 16) and 0xFF) + ((rt shr 16) and 0xFF)) * 0.25f
+                val avgG = (((n shr 8) and 0xFF) + ((s shr 8) and 0xFF) + ((l shr 8) and 0xFF) + ((rt shr 8) and 0xFF)) * 0.25f
+                val avgB = ((n and 0xFF) + (s and 0xFF) + (l and 0xFF) + (rt and 0xFF)) * 0.25f
+
+                // Mid-tone mask avoids halos in pure shadows/highlights
+                val luma = (0.299f * cR + 0.587f * cG + 0.114f * cB) / 255f
+                val midMask = 4f * luma * (1f - luma)
+                val amt = k * midMask
+
+                val oR = (cR + (cR - avgR) * amt).toInt().coerceIn(0, 255)
+                val oG = (cG + (cG - avgG) * amt).toInt().coerceIn(0, 255)
+                val oB = (cB + (cB - avgB) * amt).toInt().coerceIn(0, 255)
+                out[idx] = Color.rgb(oR, oG, oB)
+            }
+        }
+        bitmap.setPixels(out, 0, w, 0, 0, w, h)
     }
 
     /**
@@ -101,6 +260,17 @@ object ColorGrading {
             colorFilter = ColorMatrixColorFilter(cm)
         }
         canvas.drawBitmap(source, 0f, 0f, paint)
+
+        if (applyToneCurve && look != LeitzLookProfile.L_LOG) {
+            applyHighlightRollOffAndMicroContrast(
+                output,
+                strength = when (look) {
+                    LeitzLookProfile.MONOCHROM, LeitzLookProfile.MONOCHROM_HC -> 0.28f
+                    LeitzLookProfile.AUTHENTIC, LeitzLookProfile.VIBRANT -> 0.20f
+                    else -> 0.14f
+                }
+            )
+        }
 
         if (applyHalation) {
             val smallW = (source.width / 8).coerceAtLeast(16)
