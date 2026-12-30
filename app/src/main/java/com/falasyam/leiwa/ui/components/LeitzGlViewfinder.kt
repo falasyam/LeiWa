@@ -9,12 +9,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import com.falasyam.leiwa.camera.gl.LeitzGlRenderer
+import com.falasyam.leiwa.model.BlackMistFilter
 import com.falasyam.leiwa.model.LeitzLookProfile
+import com.falasyam.leiwa.model.LensSimulation
+import com.falasyam.leiwa.model.MonochromOpticalFilter
+import com.falasyam.leiwa.model.MonochromToning
 
 @Composable
 fun LeitzGlViewfinder(
     modifier: Modifier = Modifier,
     activeLook: LeitzLookProfile,
+    activeLens: LensSimulation = LensSimulation.SUMMICRON_35,
+    lookIntensity: Float = 1.0f,
+    monochromFilter: MonochromOpticalFilter = MonochromOpticalFilter.ORANGE,
+    monochromToning: MonochromToning = MonochromToning.NEUTRAL,
+    blackMistFilter: BlackMistFilter = BlackMistFilter.OFF,
+    customLutUri: String? = null,
     enableVignette: Boolean,
     enableGrain: Boolean,
     enableToneCurve: Boolean,
@@ -30,6 +40,12 @@ fun LeitzGlViewfinder(
     }
 
     renderer.activeLook = activeLook
+    renderer.activeLens = activeLens
+    renderer.lookIntensity = lookIntensity
+    renderer.monochromFilter = monochromFilter
+    renderer.monochromToning = monochromToning
+    renderer.blackMistFilter = blackMistFilter
+    renderer.customLutUri = customLutUri
     renderer.enableVignette = enableVignette
     renderer.enableGrain = enableGrain
     renderer.enableToneCurve = enableToneCurve

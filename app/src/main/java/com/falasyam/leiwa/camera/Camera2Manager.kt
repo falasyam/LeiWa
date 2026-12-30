@@ -1027,11 +1027,14 @@ class Camera2Manager(
         vintageSwirlyBokehEnabled: Boolean = false,
         lensDistortionCorrection: Boolean = true,
         monochromFilter: MonochromOpticalFilter = MonochromOpticalFilter.ORANGE,
+        monochromToning: MonochromToning = MonochromToning.NEUTRAL,
         blackMistFilter: BlackMistFilter = BlackMistFilter.OFF,
         leicaBokehSignature: LeicaBokehSignature = LeicaBokehSignature.PORTRAIT_75MM,
         lookIntensity: Float = 1.0f,
         autoStraightenEnabled: Boolean = false,
+        perspectiveControlEnabled: Boolean = false,
         horizonAngleDegrees: Float = 0f,
+        pitchAngleDegrees: Float = 0f,
         shutterSoundEnabled: Boolean,
         geotaggingEnabled: Boolean,
         onSaved: (String) -> Unit
@@ -1089,11 +1092,14 @@ class Camera2Manager(
                 vintageHalationEnabled = vintageHalationEnabled,
                 vintageSwirlyBokehEnabled = vintageSwirlyBokehEnabled,
                 monochromFilter = monochromFilter,
+                monochromToning = monochromToning,
                 blackMistFilter = blackMistFilter,
                 leicaBokehSignature = leicaBokehSignature,
                 lookIntensity = lookIntensity,
                 autoStraightenEnabled = autoStraightenEnabled,
+                perspectiveControlEnabled = perspectiveControlEnabled,
                 horizonAngleDegrees = horizonAngleDegrees,
+                pitchAngleDegrees = pitchAngleDegrees,
                 sharedTimestamp = sharedTimestamp,
                 location = location,
                 onSaved = onSaved
@@ -1305,17 +1311,21 @@ class Camera2Manager(
         vintageHalationEnabled: Boolean = false,
         vintageSwirlyBokehEnabled: Boolean = false,
         monochromFilter: MonochromOpticalFilter = MonochromOpticalFilter.ORANGE,
+        monochromToning: MonochromToning = MonochromToning.NEUTRAL,
         blackMistFilter: BlackMistFilter = BlackMistFilter.OFF,
         leicaBokehSignature: LeicaBokehSignature = LeicaBokehSignature.PORTRAIT_75MM,
         lookIntensity: Float = 1.0f,
         autoStraightenEnabled: Boolean = false,
+        perspectiveControlEnabled: Boolean = false,
         horizonAngleDegrees: Float = 0f,
+        pitchAngleDegrees: Float = 0f,
         sharedTimestamp: String? = null,
         location: Location?,
         onSaved: (String) -> Unit
     ) {
         val decoded = stackedBitmap ?: ColorGrading.decodeWithCorrectOrientation(bytes)
-        val oriented = if (autoStraightenEnabled) ColorGrading.straightenBitmap(decoded, horizonAngleDegrees) else decoded
+        val straightened = if (autoStraightenEnabled) ColorGrading.straightenBitmap(decoded, horizonAngleDegrees) else decoded
+        val oriented = if (perspectiveControlEnabled) ColorGrading.perspectiveCorrectBitmap(straightened, pitchAngleDegrees) else straightened
         val effectiveAperture = if (applyBokeh) aperture else lens.maxAperture
         val graded = ColorGrading.applyLeitzLookWithOptionalLut(
             context,
@@ -1329,7 +1339,9 @@ class Camera2Manager(
             monochromFilter = monochromFilter,
             lookIntensity = lookIntensity,
             aperture = effectiveAperture,
-            blackMistFilter = blackMistFilter
+            blackMistFilter = blackMistFilter,
+            monochromToning = monochromToning,
+            lens = lens
         )
 
         val applyWatermark: (Bitmap, Float) -> Bitmap = { bmp, ap ->
@@ -1369,6 +1381,16 @@ class Camera2Manager(
         val resolvedDateTime = srcExif?.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL)
             ?: srcExif?.getAttribute(ExifInterface.TAG_DATETIME)
             ?: SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US).format(Date())
+        val lookTag = buildString {
+            append("Look=${look.displayName} (${(lookIntensity * 100).toInt()}%)")
+            append(" | Lens=${lens.label}")
+            if (blackMistFilter != BlackMistFilter.OFF) append(" | BlackMist=${blackMistFilter.label}")
+            if (look == LeitzLookProfile.MONOCHROM || look == LeitzLookProfile.MONOCHROM_HC) {
+                append(" | MonoFilter=${monochromFilter.label} | Toning=${monochromToning.label}")
+            }
+            if (applyBokeh) append(" | Bokeh=${leicaBokehSignature.label} f/${"%.1f".format(Locale.US, aperture)}")
+            if (perspectiveControlEnabled) append(" | PerspectiveCtrl=ON")
+        }
         val exifMeta = PhotoExifMetadata(
             iso = resolvedIso,
             fNumber = resolvedAperture,
@@ -1381,7 +1403,9 @@ class Camera2Manager(
                 MeteringMode.CENTER_WEIGHTED -> "2"
                 MeteringMode.MATRIX -> "5"
             },
-            whiteBalance = if (manualWbActive) "1" else "0"
+            whiteBalance = if (manualWbActive) "1" else "0",
+            imageDescription = "${look.displayName} • ${lens.label}",
+            userComment = lookTag
         )
 
         if (applyBokeh) {
@@ -1816,7 +1840,9 @@ class Camera2Manager(
         val focalLength35mm: String,
         val dateTime: String,
         val meteringMode: String,
-        val whiteBalance: String
+        val whiteBalance: String,
+        val imageDescription: String = "",
+        val userComment: String = ""
     )
 
     private fun writeBitmapToMediaStore(
@@ -1852,6 +1878,12 @@ class Camera2Manager(
                 exif.setAttribute(ExifInterface.TAG_DATETIME_DIGITIZED, m.dateTime)
                 exif.setAttribute(ExifInterface.TAG_METERING_MODE, m.meteringMode)
                 exif.setAttribute(ExifInterface.TAG_WHITE_BALANCE, m.whiteBalance)
+                if (m.imageDescription.isNotBlank()) {
+                    exif.setAttribute(ExifInterface.TAG_IMAGE_DESCRIPTION, m.imageDescription)
+                }
+                if (m.userComment.isNotBlank()) {
+                    exif.setAttribute(ExifInterface.TAG_USER_COMMENT, m.userComment)
+                }
             }
             if (location != null) {
                 exif.setGpsInfo(location)

@@ -325,7 +325,11 @@ fun CameraScreen(
                 modifier = Modifier.fillMaxSize(),
                 update = { tv ->
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        val cm = ColorGrading.buildColorMatrix(state.activeLook, state.settings.monochromFilter)
+                        val cm = ColorGrading.buildColorMatrix(
+                            state.activeLook,
+                            state.settings.monochromFilter,
+                            state.settings.monochromToning
+                        )
                         if (state.settings.viewfinderToneCurveEnabled) {
                             val c = 1.08f
                             val t = (-0.5f * c + 0.5f) * 255f
@@ -476,8 +480,24 @@ fun CameraScreen(
                     }
                 }
 
-                // Framelines Leica M (animated Dual Brightlines: primary + paired telephoto preview)
+                // Framelines Leica M (Dimmed outside-frame preview + Parallax shift + Dual Brightlines)
                 if (state.settings.framelinesEnabled) {
+                    val baseMargin = 20.dp.toPx()
+                    val parallaxShift = state.focusDistance.coerceIn(0f, 1f) * 8.dp.toPx()
+                    // Leica Q3/M11 dimmed outside-frame border when cropping to 35/50/75/90mm
+                    if (animatedFrameScale < 0.96f) {
+                        val pW = (size.width - baseMargin * 2f) * animatedFrameScale
+                        val pH = (size.height - baseMargin * 2f) * animatedFrameScale
+                        val pLeft = ((size.width - pW) / 2f + parallaxShift * 0.5f).coerceIn(0f, size.width)
+                        val pTop = ((size.height - pH) / 2f + parallaxShift * 0.5f).coerceIn(0f, size.height)
+                        val pRight = (pLeft + pW).coerceIn(0f, size.width)
+                        val pBottom = (pTop + pH).coerceIn(0f, size.height)
+                        val dim = Color.Black.copy(alpha = 0.38f)
+                        drawRect(dim, Offset(0f, 0f), Size(size.width, pTop))
+                        drawRect(dim, Offset(0f, pBottom), Size(size.width, (size.height - pBottom).coerceAtLeast(0f)))
+                        drawRect(dim, Offset(0f, pTop), Size(pLeft, (pBottom - pTop).coerceAtLeast(0f)))
+                        drawRect(dim, Offset(pRight, pTop), Size((size.width - pRight).coerceAtLeast(0f), (pBottom - pTop).coerceAtLeast(0f)))
+                    }
                     val pairs = listOf(
                         animatedFrameScale to 0.85f,
                         when (state.activeLens.focalMm) {
@@ -487,13 +507,13 @@ fun CameraScreen(
                             else -> 0f to 0f
                         }
                     )
-                    val baseMargin = 20.dp.toPx()
                     pairs.forEachIndexed { idx, (scale, alpha) ->
                         if (scale > 0.1f) {
                             val innerW = (size.width - baseMargin * 2f) * scale
                             val innerH = (size.height - baseMargin * 2f) * scale
-                            val left = (size.width - innerW) / 2f
-                            val top = (size.height - innerH) / 2f
+                            val pOffset = if (idx == 0) parallaxShift * 0.5f else 0f
+                            val left = (size.width - innerW) / 2f + pOffset
+                            val top = (size.height - innerH) / 2f + pOffset
                             val right = left + innerW
                             val bottom = top + innerH
                             val len = (30.dp.toPx() * scale).coerceAtLeast(12.dp.toPx())
@@ -1184,6 +1204,9 @@ fun CameraScreen(
                         onTap = { onShutterClick() },
                         onLongPress = { onBurstStart() },
                         onPress = {
+                            if (state.settings.hapticsEnabled) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
                             tryAwaitRelease()
                             if (state.isBursting) onBurstStop()
                         }

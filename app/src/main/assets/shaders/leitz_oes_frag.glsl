@@ -2,15 +2,28 @@
 precision mediump float;
 
 uniform samplerExternalOES sTexture;
+uniform sampler2D uLutTex;
+uniform float uHasLut;
+uniform float uLutSize;
+
 uniform float uContrast;
 uniform float uSaturation;
+uniform float uLookIntensity;
+uniform mat3 uColorMatrix;
+uniform vec3 uColorOffset;
+uniform vec3 uMonochromToning;
+uniform float uIsMonochrom;
+
 uniform float uEnableVignette;
+uniform float uVignetteStrength;
 uniform float uEnableGrain;
 uniform float uEnableToneCurve;
 uniform float uEnableFocusPeaking;
 uniform float uEnableZebra;
 uniform float uEnableHalation;
 uniform float uEnableSwirlyBokeh;
+uniform float uBlackMist;
+uniform float uLensGlow;
 uniform float uTime;
 
 varying vec2 vTexCoord;
@@ -21,11 +34,32 @@ float hash(vec2 p) {
 
 vec3 applyLeicaToneCurve(vec3 c) {
     vec3 curved = c * c * (3.0 - 2.0 * c);
-    return mix(c, curved, 0.45);
+    // Gentle Leica highlight shoulder roll-off
+    vec3 shoulder = c / (vec3(1.0) + max(c - vec3(0.75), vec3(0.0)) * 0.45);
+    return mix(c, mix(curved, shoulder, 0.25), 0.48);
 }
 
 float lumaOf(vec3 c) {
     return dot(c, vec3(0.299, 0.587, 0.114));
+}
+
+vec3 applyLut3D(vec3 c, float size) {
+    float maxSlice = size - 1.0;
+    float blue = clamp(c.b, 0.0, 1.0) * maxSlice;
+    float slice0 = floor(blue);
+    float slice1 = min(slice0 + 1.0, maxSlice);
+    float frac = blue - slice0;
+
+    float invW = 1.0 / (size * size);
+    float halfU = 0.5 * invW;
+    float halfV = 0.5 / size;
+
+    float uBase = clamp(c.r, 0.0, 1.0) * (size - 1.0) * invW + halfU;
+    float v = clamp(c.g, 0.0, 1.0) * (size - 1.0) / size + halfV;
+
+    vec3 col0 = texture2D(uLutTex, vec2(slice0 / size + uBase, v)).rgb;
+    vec3 col1 = texture2D(uLutTex, vec2(slice1 / size + uBase, v)).rgb;
+    return mix(col0, col1, frac);
 }
 
 void main() {
@@ -43,23 +77,65 @@ void main() {
     }
 
     vec4 color = texture2D(sTexture, sampleCoord);
-    vec3 rgb = color.rgb;
+    vec3 baseRgb = color.rgb;
 
-    // Contrast & Saturation
-    rgb = (rgb - 0.5) * uContrast + 0.5;
-    float luma = lumaOf(rgb);
-    rgb = mix(vec3(luma), rgb, uSaturation);
+    // Optional real-time 3D .cube LUT via 2D atlas
+    if (uHasLut > 0.5 && uLutSize > 1.0) {
+        baseRgb = mix(baseRgb, applyLut3D(baseRgb, uLutSize), clamp(uLookIntensity, 0.0, 1.0));
+    }
+
+    // Full Leica 3x3 Color Matrix + Offset synced with ColorGrading.kt
+    vec3 graded = clamp(uColorMatrix * baseRgb + uColorOffset, 0.0, 1.0);
+
+    // Optional Monochrom toning (Warm Silver / Selenium)
+    if (uIsMonochrom > 0.5) {
+        float mLuma = lumaOf(graded);
+        float midMask = 4.0 * mLuma * (1.0 - mLuma);
+        graded = mix(graded, clamp(graded * uMonochromToning, 0.0, 1.0), 0.72 * midMask + 0.18);
+    }
+
+    // Blend by lookIntensity
+    vec3 rgb = mix(baseRgb, graded, clamp(uLookIntensity, 0.0, 1.0));
+
+    // Optical Highlight Bloom: Noctilux veiling glow / Black Mist 1/4 & 1/2
+    if (uBlackMist > 0.01 || uLensGlow > 0.01) {
+        float r1 = 0.008;
+        float r2 = 0.022;
+        vec3 acc = vec3(0.0);
+        acc += texture2D(sTexture, clamp(sampleCoord + vec2( r1, 0.0), 0.0, 1.0)).rgb;
+        acc += texture2D(sTexture, clamp(sampleCoord + vec2(-r1, 0.0), 0.0, 1.0)).rgb;
+        acc += texture2D(sTexture, clamp(sampleCoord + vec2(0.0,  r1), 0.0, 1.0)).rgb;
+        acc += texture2D(sTexture, clamp(sampleCoord + vec2(0.0, -r1), 0.0, 1.0)).rgb;
+        acc += texture2D(sTexture, clamp(sampleCoord + vec2( r2,  r2), 0.0, 1.0)).rgb;
+        acc += texture2D(sTexture, clamp(sampleCoord + vec2(-r2,  r2), 0.0, 1.0)).rgb;
+        acc += texture2D(sTexture, clamp(sampleCoord + vec2( r2, -r2), 0.0, 1.0)).rgb;
+        acc += texture2D(sTexture, clamp(sampleCoord + vec2(-r2, -r2), 0.0, 1.0)).rgb;
+        vec3 avg = acc * 0.125;
+        float hl = max(0.0, (lumaOf(avg) - 0.56) / 0.44);
+        float knee = hl * hl;
+        if (uBlackMist > 0.01) {
+            vec3 mistTint = vec3(1.0, 0.96, 0.90);
+            vec3 bloom = avg * mistTint * knee * (uBlackMist * 0.85);
+            rgb = vec3(1.0) - (vec3(1.0) - rgb) * (vec3(1.0) - clamp(bloom, 0.0, 0.65));
+            // Subtle shadow contrast softening from mist particles
+            rgb = mix(rgb, rgb * 0.94 + vec3(0.03), uBlackMist * 0.25);
+        }
+        if (uLensGlow > 0.01) {
+            vec3 glow = avg * vec3(1.0, 0.98, 0.94) * knee * uLensGlow;
+            rgb = vec3(1.0) - (vec3(1.0) - rgb) * (vec3(1.0) - clamp(glow, 0.0, 0.45));
+        }
+    }
 
     // Optional Vintage Halation Glow (warm red-amber bloom around bright highlights)
     if (uEnableHalation > 0.5) {
-        vec2 off = vec2(0.004, 0.004);
+        vec2 off = vec2(0.005, 0.005);
         vec3 b1 = texture2D(sTexture, clamp(sampleCoord + vec2(off.x, 0.0), 0.0, 1.0)).rgb;
         vec3 b2 = texture2D(sTexture, clamp(sampleCoord - vec2(off.x, 0.0), 0.0, 1.0)).rgb;
         vec3 b3 = texture2D(sTexture, clamp(sampleCoord + vec2(0.0, off.y), 0.0, 1.0)).rgb;
         vec3 b4 = texture2D(sTexture, clamp(sampleCoord - vec2(0.0, off.y), 0.0, 1.0)).rgb;
         vec3 avg = (b1 + b2 + b3 + b4) * 0.25;
-        float hl = smoothstep(0.78, 1.0, lumaOf(avg));
-        rgb += vec3(0.95, 0.35, 0.12) * hl * 0.38;
+        float hl = smoothstep(0.76, 1.0, lumaOf(avg));
+        rgb += vec3(0.95, 0.34, 0.12) * hl * 0.40;
     }
 
     // Optional Leica Tone Curve
@@ -67,16 +143,19 @@ void main() {
         rgb = applyLeicaToneCurve(clamp(rgb, 0.0, 1.0));
     }
 
-    // Optional Classic Vignette
+    // Optional Classic Optical Vignette (scaled by active lens aperture)
     if (uEnableVignette > 0.5) {
-        float vig = smoothstep(0.78, 0.34, dist);
-        rgb *= mix(0.45, 1.0, vig);
+        float vig = smoothstep(0.80, 0.32, dist);
+        float edgeDark = mix(0.42, 0.72, 1.0 - clamp(uVignetteStrength, 0.0, 1.0));
+        rgb *= mix(edgeDark, 1.0, vig);
     }
 
-    // Optional Real-time Film Grain
+    // Optional Luminance-Aware Film Grain (peaks in midtones, clean in deep shadows/highlights)
     if (uEnableGrain > 0.5) {
-        float n = hash(vTexCoord * 512.0 + vec2(uTime, uTime * 0.7)) - 0.5;
-        rgb += n * 0.065;
+        float l = lumaOf(rgb);
+        float grainWeight = clamp(4.0 * l * (1.0 - l), 0.12, 1.0);
+        float n = hash(vTexCoord * 512.0 + vec2(uTime, uTime * 0.73)) - 0.5;
+        rgb += n * 0.075 * grainWeight;
     }
 
     // GPU Focus Peaking
@@ -93,7 +172,8 @@ void main() {
     }
 
     // GPU Zebra Pattern
-    if (uEnableZebra > 0.5 && luma > 0.92) {
+    float outLuma = lumaOf(rgb);
+    if (uEnableZebra > 0.5 && outLuma > 0.92) {
         float stripe = mod(gl_FragCoord.x + gl_FragCoord.y + uTime * 20.0, 14.0);
         if (stripe < 5.0) {
             rgb = mix(rgb, vec3(1.0, 0.72, 0.0), 0.75);

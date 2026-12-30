@@ -121,6 +121,12 @@ enum class MonochromOpticalFilter(val label: String) {
     RED("Merah")
 }
 
+enum class MonochromToning(val label: String) {
+    NEUTRAL("Netral"),
+    WARM_SILVER("Warm Silver"),
+    SELENIUM("Selenium")
+}
+
 enum class BlackMistFilter(val label: String) {
     OFF("Off"),
     QUARTER("1/4"),
@@ -196,10 +202,12 @@ data class CameraSettings(
     val vintageSwirlyBokehEnabled: Boolean = false,
     val leicaShutterSoundType: LeicaShutterSoundType = LeicaShutterSoundType.M6_CLASSIC,
     val monochromFilter: MonochromOpticalFilter = MonochromOpticalFilter.ORANGE,
+    val monochromToning: MonochromToning = MonochromToning.NEUTRAL,
     val blackMistFilter: BlackMistFilter = BlackMistFilter.OFF,
     val leicaBokehSignature: LeicaBokehSignature = LeicaBokehSignature.PORTRAIT_75MM,
     val lookIntensity: Float = 1.0f,
     val autoStraightenEnabled: Boolean = false,
+    val perspectiveControlEnabled: Boolean = false,
     val intervalTimer: IntervalTimerOption = IntervalTimerOption.OFF,
     val framelinesEnabled: Boolean = true,
     val horizonLevelEnabled: Boolean = true,

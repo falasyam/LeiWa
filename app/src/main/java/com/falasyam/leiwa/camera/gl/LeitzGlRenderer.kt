@@ -3,6 +3,7 @@ package com.falasyam.leiwa.camera.gl
 import android.content.Context
 import android.graphics.SurfaceTexture
 import android.opengl.GLES11Ext
+import android.opengl.GLUtils
 import android.opengl.EGL14
 import android.opengl.EGLConfig as E14Config
 import android.opengl.EGLContext as E14Context
@@ -12,7 +13,14 @@ import android.opengl.EGLExt
 import android.opengl.GLES20
 import android.opengl.GLSurfaceView
 import android.os.SystemClock
+import com.falasyam.leiwa.camera.ColorGrading
+import com.falasyam.leiwa.camera.CubeLut
+import com.falasyam.leiwa.camera.CubeLutParser
+import com.falasyam.leiwa.model.BlackMistFilter
 import com.falasyam.leiwa.model.LeitzLookProfile
+import com.falasyam.leiwa.model.LensSimulation
+import com.falasyam.leiwa.model.MonochromOpticalFilter
+import com.falasyam.leiwa.model.MonochromToning
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
@@ -31,6 +39,12 @@ class LeitzGlRenderer(
     @Volatile private var frameAvailable = false
 
     @Volatile var activeLook: LeitzLookProfile = LeitzLookProfile.AUTHENTIC
+    @Volatile var activeLens: LensSimulation = LensSimulation.SUMMICRON_35
+    @Volatile var lookIntensity: Float = 1.0f
+    @Volatile var monochromFilter: MonochromOpticalFilter = MonochromOpticalFilter.ORANGE
+    @Volatile var monochromToning: MonochromToning = MonochromToning.NEUTRAL
+    @Volatile var blackMistFilter: BlackMistFilter = BlackMistFilter.OFF
+    @Volatile var customLutUri: String? = null
     @Volatile var enableVignette: Boolean = true
     @Volatile var enableGrain: Boolean = true
     @Volatile var enableToneCurve: Boolean = true
@@ -40,6 +54,12 @@ class LeitzGlRenderer(
     @Volatile var enableSwirlyBokeh: Boolean = false
     @Volatile var isRecordingVideo: Boolean = false
     @Volatile var videoInputSurface: android.view.Surface? = null
+
+    private var lutTextureId = 0
+    private var loadedLutUri: String? = null
+    private var loadedLutSize = 0f
+    private val glColorMatrix3 = FloatArray(9)
+    private val glColorOffset3 = FloatArray(3)
 
     @Volatile var recordingFrameCount: Long = 0L
 
@@ -138,6 +158,17 @@ class LeitzGlRenderer(
     private var uTexMatrixLoc = 0
     private var uContrastLoc = 0
     private var uSaturationLoc = 0
+    private var uLookIntensityLoc = 0
+    private var uColorMatrixLoc = 0
+    private var uColorOffsetLoc = 0
+    private var uMonochromToningLoc = 0
+    private var uIsMonochromLoc = 0
+    private var uBlackMistLoc = 0
+    private var uLensGlowLoc = 0
+    private var uVignetteStrengthLoc = 0
+    private var uLutTexLoc = 0
+    private var uHasLutLoc = 0
+    private var uLutSizeLoc = 0
     private var uEnableVignetteLoc = 0
     private var uEnableGrainLoc = 0
     private var uEnableToneCurveLoc = 0
@@ -157,6 +188,17 @@ class LeitzGlRenderer(
         uTexMatrixLoc = GLES20.glGetUniformLocation(programId, "uTexMatrix")
         uContrastLoc = GLES20.glGetUniformLocation(programId, "uContrast")
         uSaturationLoc = GLES20.glGetUniformLocation(programId, "uSaturation")
+        uLookIntensityLoc = GLES20.glGetUniformLocation(programId, "uLookIntensity")
+        uColorMatrixLoc = GLES20.glGetUniformLocation(programId, "uColorMatrix")
+        uColorOffsetLoc = GLES20.glGetUniformLocation(programId, "uColorOffset")
+        uMonochromToningLoc = GLES20.glGetUniformLocation(programId, "uMonochromToning")
+        uIsMonochromLoc = GLES20.glGetUniformLocation(programId, "uIsMonochrom")
+        uBlackMistLoc = GLES20.glGetUniformLocation(programId, "uBlackMist")
+        uLensGlowLoc = GLES20.glGetUniformLocation(programId, "uLensGlow")
+        uVignetteStrengthLoc = GLES20.glGetUniformLocation(programId, "uVignetteStrength")
+        uLutTexLoc = GLES20.glGetUniformLocation(programId, "uLutTex")
+        uHasLutLoc = GLES20.glGetUniformLocation(programId, "uHasLut")
+        uLutSizeLoc = GLES20.glGetUniformLocation(programId, "uLutSize")
         uEnableVignetteLoc = GLES20.glGetUniformLocation(programId, "uEnableVignette")
         uEnableGrainLoc = GLES20.glGetUniformLocation(programId, "uEnableGrain")
         uEnableToneCurveLoc = GLES20.glGetUniformLocation(programId, "uEnableToneCurve")
@@ -201,9 +243,63 @@ class LeitzGlRenderer(
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textureId)
 
+        // Upload custom .cube LUT atlas to GL_TEXTURE1 if URI changed
+        syncLutTextureIfNeeded()
+        if (lutTextureId != 0 && loadedLutSize > 1f) {
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, lutTextureId)
+            GLES20.glUniform1i(uLutTexLoc, 1)
+            GLES20.glUniform1f(uHasLutLoc, 1f)
+            GLES20.glUniform1f(uLutSizeLoc, loadedLutSize)
+        } else {
+            GLES20.glUniform1f(uHasLutLoc, 0f)
+            GLES20.glUniform1f(uLutSizeLoc, 0f)
+        }
+
+        // Convert Android 4x5 row-major ColorMatrix to GLES 3x3 column-major + offset
+        val m = ColorGrading.buildColorMatrix(activeLook, monochromFilter).array
+        glColorMatrix3[0] = m[0]; glColorMatrix3[1] = m[5]; glColorMatrix3[2] = m[10]
+        glColorMatrix3[3] = m[1]; glColorMatrix3[4] = m[6]; glColorMatrix3[5] = m[11]
+        glColorMatrix3[6] = m[2]; glColorMatrix3[7] = m[7]; glColorMatrix3[8] = m[12]
+        glColorOffset3[0] = m[4] / 255f
+        glColorOffset3[1] = m[9] / 255f
+        glColorOffset3[2] = m[14] / 255f
+
+        val isMono = activeLook == LeitzLookProfile.MONOCHROM || activeLook == LeitzLookProfile.MONOCHROM_HC
+        val (tonR, tonG, tonB) = when (monochromToning) {
+            MonochromToning.NEUTRAL -> Triple(1.0f, 1.0f, 1.0f)
+            MonochromToning.WARM_SILVER -> Triple(1.06f, 1.01f, 0.92f)
+            MonochromToning.SELENIUM -> Triple(0.99f, 0.96f, 1.05f)
+        }
+        val blackMistAmount = when (blackMistFilter) {
+            BlackMistFilter.OFF -> 0f
+            BlackMistFilter.QUARTER -> 0.25f
+            BlackMistFilter.HALF -> 0.50f
+        }
+        val lensGlow = when (activeLens) {
+            LensSimulation.NOCTILUX_50 -> 0.34f
+            LensSimulation.SUMMILUX_28 -> 0.14f
+            else -> 0f
+        }
+        val vigStrength = when (activeLens) {
+            LensSimulation.NOCTILUX_50 -> 0.95f
+            LensSimulation.SUMMILUX_28 -> 0.72f
+            LensSimulation.SUMMICRON_35 -> 0.55f
+            LensSimulation.SUMMICRON_75 -> 0.45f
+            LensSimulation.SUMMARIT_90 -> 0.38f
+        }
+
         GLES20.glUniformMatrix4fv(uTexMatrixLoc, 1, false, texMatrix, 0)
         GLES20.glUniform1f(uContrastLoc, activeLook.contrast)
         GLES20.glUniform1f(uSaturationLoc, activeLook.saturation)
+        GLES20.glUniform1f(uLookIntensityLoc, lookIntensity.coerceIn(0f, 1f))
+        GLES20.glUniformMatrix3fv(uColorMatrixLoc, 1, false, glColorMatrix3, 0)
+        GLES20.glUniform3f(uColorOffsetLoc, glColorOffset3[0], glColorOffset3[1], glColorOffset3[2])
+        GLES20.glUniform3f(uMonochromToningLoc, tonR, tonG, tonB)
+        GLES20.glUniform1f(uIsMonochromLoc, if (isMono) 1f else 0f)
+        GLES20.glUniform1f(uBlackMistLoc, blackMistAmount)
+        GLES20.glUniform1f(uLensGlowLoc, lensGlow)
+        GLES20.glUniform1f(uVignetteStrengthLoc, vigStrength)
         GLES20.glUniform1f(uEnableVignetteLoc, if (enableVignette) 1f else 0f)
         GLES20.glUniform1f(uEnableGrainLoc, if (enableGrain) 1f else 0f)
         GLES20.glUniform1f(uEnableToneCurveLoc, if (enableToneCurve) 1f else 0f)
@@ -236,9 +332,39 @@ class LeitzGlRenderer(
         }
     }
 
+    private fun syncLutTextureIfNeeded() {
+        val uri = customLutUri
+        if (uri == loadedLutUri) return
+        loadedLutUri = uri
+        if (lutTextureId != 0) {
+            GLES20.glDeleteTextures(1, intArrayOf(lutTextureId), 0)
+            lutTextureId = 0
+            loadedLutSize = 0f
+        }
+        if (uri.isNullOrBlank()) return
+        val lut: CubeLut = CubeLutParser.parseFromUri(context, uri) ?: return
+        val atlas = lut.to2DAtlasBitmap()
+        val ids = IntArray(1)
+        GLES20.glGenTextures(1, ids, 0)
+        lutTextureId = ids[0]
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, lutTextureId)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+        GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, atlas, 0)
+        atlas.recycle()
+        loadedLutSize = lut.size.toFloat()
+    }
+
     fun release() {
         surfaceTexture?.release()
         surfaceTexture = null
+        if (lutTextureId != 0) {
+            GLES20.glDeleteTextures(1, intArrayOf(lutTextureId), 0)
+            lutTextureId = 0
+            loadedLutSize = 0f
+        }
         if (programId != 0) {
             GLES20.glDeleteProgram(programId)
             programId = 0

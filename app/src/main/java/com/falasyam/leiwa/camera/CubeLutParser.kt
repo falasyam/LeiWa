@@ -28,6 +28,29 @@ data class CubeLut(
         val outB = (data[idx + 2] * 255f).toInt().coerceIn(0, 255)
         return Color.rgb(outR, outG, outB)
     }
+
+    /**
+     * Packs this 3D LUT into a GLES 2.0 compatible 2D horizontal strip atlas
+     * of dimensions (size * size) x size so fragment shaders can sample it with
+     * blue-slice linear interpolation.
+     */
+    fun to2DAtlasBitmap(): Bitmap {
+        val w = size * size
+        val h = size
+        val pixels = IntArray(w * h)
+        for (b in 0 until size) {
+            for (g in 0 until size) {
+                for (r in 0 until size) {
+                    val idx = (b * size * size + g * size + r) * 3
+                    val outR = (data[idx].coerceIn(0f, 1f) * 255f).toInt()
+                    val outG = (data[idx + 1].coerceIn(0f, 1f) * 255f).toInt()
+                    val outB = (data[idx + 2].coerceIn(0f, 1f) * 255f).toInt()
+                    pixels[g * w + b * size + r] = Color.rgb(outR, outG, outB)
+                }
+            }
+        }
+        return Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
+    }
 }
 
 object CubeLutParser {

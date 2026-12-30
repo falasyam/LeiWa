@@ -313,6 +313,17 @@ fun SettingsScreen(
                     }
                 }
 
+                SettingLabel("Toning Darkroom Monochrom")
+                ScrollableChipRow {
+                    MonochromToning.entries.forEach { t ->
+                        LeicaChip(
+                            label = t.label,
+                            selected = settings.monochromToning == t,
+                            onClick = { onUpdateSettings(settings.copy(monochromToning = t)) }
+                        )
+                    }
+                }
+
                 HorizontalDivider(color = LeicaBorder.copy(alpha = 0.6f), thickness = 0.5.dp, modifier = Modifier.padding(vertical = 4.dp))
 
                 ToggleRow("Bokeh Simulasi Potret", "Aktifkan AI Subject Segmentation", settings.bokehSimulation) {
@@ -487,6 +498,9 @@ fun SettingsScreen(
                 }
                 ToggleRow("Auto-Straighten Foto", "Luruskan otomatis saat menyimpan", settings.autoStraightenEnabled) {
                     onUpdateSettings(settings.copy(autoStraightenEnabled = it))
+                }
+                ToggleRow("Perspective Control (Keystone)", "Luruskan garis vertikal gedung ala Leica Q3", settings.perspectiveControlEnabled) {
+                    onUpdateSettings(settings.copy(perspectiveControlEnabled = it))
                 }
                 ToggleRow("Focus Peaking (Merah)", "Tandai tepi tajam saat fokus manual", settings.focusPeakingEnabled) {
                     onUpdateSettings(settings.copy(focusPeakingEnabled = it))

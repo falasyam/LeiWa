@@ -54,10 +54,12 @@ class SettingsRepository(private val context: Context) {
         val VINTAGE_SWIRLY = booleanPreferencesKey("vintage_swirly")
         val LEICA_SHUTTER_SOUND = stringPreferencesKey("leica_shutter_sound")
         val MONOCHROM_FILTER = stringPreferencesKey("monochrom_filter")
+        val MONOCHROM_TONING = stringPreferencesKey("monochrom_toning")
         val BLACK_MIST_FILTER = stringPreferencesKey("black_mist_filter")
         val BOKEH_SIGNATURE = stringPreferencesKey("leica_bokeh_signature")
         val LOOK_INTENSITY = floatPreferencesKey("look_intensity")
         val AUTO_STRAIGHTEN = booleanPreferencesKey("auto_straighten_enabled")
+        val PERSPECTIVE_CONTROL = booleanPreferencesKey("perspective_control_enabled")
         val WATERMARK_FRAME_COLOR = stringPreferencesKey("watermark_frame_color")
         val WATERMARK_POSITION = stringPreferencesKey("watermark_position")
         val WATERMARK_FONT_STYLE = stringPreferencesKey("watermark_font_style")
@@ -111,10 +113,12 @@ class SettingsRepository(private val context: Context) {
             vintageSwirlyBokehEnabled = prefs[Keys.VINTAGE_SWIRLY] ?: false,
             leicaShutterSoundType = prefs[Keys.LEICA_SHUTTER_SOUND]?.let { n -> LeicaShutterSoundType.entries.find { it.name == n } } ?: LeicaShutterSoundType.M6_CLASSIC,
             monochromFilter = prefs[Keys.MONOCHROM_FILTER]?.let { n -> MonochromOpticalFilter.entries.find { it.name == n } } ?: MonochromOpticalFilter.ORANGE,
+            monochromToning = prefs[Keys.MONOCHROM_TONING]?.let { n -> MonochromToning.entries.find { it.name == n } } ?: MonochromToning.NEUTRAL,
             blackMistFilter = prefs[Keys.BLACK_MIST_FILTER]?.let { n -> BlackMistFilter.entries.find { it.name == n } } ?: BlackMistFilter.OFF,
             leicaBokehSignature = prefs[Keys.BOKEH_SIGNATURE]?.let { n -> LeicaBokehSignature.entries.find { it.name == n } } ?: LeicaBokehSignature.PORTRAIT_75MM,
             lookIntensity = (prefs[Keys.LOOK_INTENSITY] ?: 1.0f).coerceIn(0f, 1f),
             autoStraightenEnabled = prefs[Keys.AUTO_STRAIGHTEN] ?: false,
+            perspectiveControlEnabled = prefs[Keys.PERSPECTIVE_CONTROL] ?: false,
             watermarkFrameColor = prefs[Keys.WATERMARK_FRAME_COLOR]?.let { n -> WatermarkFrameColor.entries.find { it.name == n } } ?: WatermarkFrameColor.WHITE,
             watermarkPosition = prefs[Keys.WATERMARK_POSITION]?.let { n -> WatermarkPosition.entries.find { it.name == n } } ?: WatermarkPosition.BOTTOM,
             watermarkFontStyle = prefs[Keys.WATERMARK_FONT_STYLE]?.let { n -> WatermarkFontStyle.entries.find { it.name == n } } ?: WatermarkFontStyle.CLASSIC_SERIF,
@@ -294,10 +298,12 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.VINTAGE_SWIRLY] = s.vintageSwirlyBokehEnabled
             prefs[Keys.LEICA_SHUTTER_SOUND] = s.leicaShutterSoundType.name
             prefs[Keys.MONOCHROM_FILTER] = s.monochromFilter.name
+            prefs[Keys.MONOCHROM_TONING] = s.monochromToning.name
             prefs[Keys.BLACK_MIST_FILTER] = s.blackMistFilter.name
             prefs[Keys.BOKEH_SIGNATURE] = s.leicaBokehSignature.name
             prefs[Keys.LOOK_INTENSITY] = s.lookIntensity
             prefs[Keys.AUTO_STRAIGHTEN] = s.autoStraightenEnabled
+            prefs[Keys.PERSPECTIVE_CONTROL] = s.perspectiveControlEnabled
             prefs[Keys.WATERMARK_FRAME_COLOR] = s.watermarkFrameColor.name
             prefs[Keys.WATERMARK_POSITION] = s.watermarkPosition.name
             prefs[Keys.WATERMARK_FONT_STYLE] = s.watermarkFontStyle.name

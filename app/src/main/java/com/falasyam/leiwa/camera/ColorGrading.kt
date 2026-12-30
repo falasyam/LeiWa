@@ -5,7 +5,9 @@ import android.graphics.*
 import androidx.exifinterface.media.ExifInterface
 import com.falasyam.leiwa.model.BlackMistFilter
 import com.falasyam.leiwa.model.LeitzLookProfile
+import com.falasyam.leiwa.model.LensSimulation
 import com.falasyam.leiwa.model.MonochromOpticalFilter
+import com.falasyam.leiwa.model.MonochromToning
 import com.falasyam.leiwa.model.WatermarkFontStyle
 import com.falasyam.leiwa.model.WatermarkFrameColor
 import com.falasyam.leiwa.model.WatermarkPosition
@@ -16,13 +18,19 @@ import kotlin.random.Random
 object ColorGrading {
     fun buildColorMatrix(
         look: LeitzLookProfile,
-        monochromFilter: MonochromOpticalFilter = MonochromOpticalFilter.ORANGE
+        monochromFilter: MonochromOpticalFilter = MonochromOpticalFilter.ORANGE,
+        monochromToning: MonochromToning = MonochromToning.NEUTRAL
     ): ColorMatrix {
         val (bwR, bwG, bwB) = when (monochromFilter) {
             MonochromOpticalFilter.NONE -> Triple(0.30f, 0.59f, 0.11f)
             MonochromOpticalFilter.YELLOW -> Triple(0.40f, 0.50f, 0.10f)
             MonochromOpticalFilter.ORANGE -> Triple(0.48f, 0.42f, 0.10f)
             MonochromOpticalFilter.RED -> Triple(0.66f, 0.28f, 0.06f)
+        }
+        val (tonR, tonG, tonB) = when (monochromToning) {
+            MonochromToning.NEUTRAL -> Triple(1.0f, 1.0f, 1.0f)
+            MonochromToning.WARM_SILVER -> Triple(1.06f, 1.01f, 0.92f)
+            MonochromToning.SELENIUM -> Triple(0.99f, 0.96f, 1.05f)
         }
         val cm = when (look) {
             LeitzLookProfile.AUTHENTIC -> {
@@ -56,7 +64,7 @@ object ColorGrading {
                 }
             }
             LeitzLookProfile.MONOCHROM -> {
-                // Leica M Monochrom with selectable optical filter weighting
+                // Leica M Monochrom with selectable optical filter weighting & toning
                 ColorMatrix(
                     floatArrayOf(
                         bwR, bwG, bwB, 0f, 0f,
@@ -68,9 +76,9 @@ object ColorGrading {
                     it.postConcat(
                         ColorMatrix(
                             floatArrayOf(
-                                1.28f, 0f, 0f, 0f, -34f,
-                                0f, 1.28f, 0f, 0f, -34f,
-                                0f, 0f, 1.28f, 0f, -34f,
+                                1.28f * tonR, 0f, 0f, 0f, -34f,
+                                0f, 1.28f * tonG, 0f, 0f, -34f,
+                                0f, 0f, 1.28f * tonB, 0f, -34f,
                                 0f, 0f, 0f, 1f, 0f
                             )
                         )
@@ -78,7 +86,7 @@ object ColorGrading {
                 }
             }
             LeitzLookProfile.MONOCHROM_HC -> {
-                // Monochrom High Contrast with selectable optical filter weighting
+                // Monochrom High Contrast with selectable optical filter weighting & toning
                 ColorMatrix(
                     floatArrayOf(
                         bwR, bwG, bwB, 0f, 0f,
@@ -90,9 +98,9 @@ object ColorGrading {
                     it.postConcat(
                         ColorMatrix(
                             floatArrayOf(
-                                1.56f, 0f, 0f, 0f, -72f,
-                                0f, 1.56f, 0f, 0f, -72f,
-                                0f, 0f, 1.56f, 0f, -72f,
+                                1.56f * tonR, 0f, 0f, 0f, -72f,
+                                0f, 1.56f * tonG, 0f, 0f, -72f,
+                                0f, 0f, 1.56f * tonB, 0f, -72f,
                                 0f, 0f, 0f, 1f, 0f
                             )
                         )
@@ -391,6 +399,40 @@ object ColorGrading {
         return out
     }
 
+    /**
+     * Leica Q3/SL3-style Perspective Control: corrects vertical keystone convergence
+     * when the camera is tilted upward or downward beyond 1.5 degrees.
+     */
+    fun perspectiveCorrectBitmap(source: Bitmap, pitchDegrees: Float): Bitmap {
+        val absPitch = kotlin.math.abs(pitchDegrees)
+        if (absPitch < 1.5f || absPitch > 22f) return source
+        val w = source.width.toFloat()
+        val h = source.height.toFloat()
+        val shift = (w * (pitchDegrees.coerceIn(-18f, 18f) / 18f) * 0.085f)
+        val src = floatArrayOf(0f, 0f, w, 0f, w, h, 0f, h)
+        val dst = if (shift > 0f) {
+            // Tilted upward: widen top corners to straighten converging verticals
+            floatArrayOf(-shift, 0f, w + shift, 0f, w, h, 0f, h)
+        } else {
+            val s = -shift
+            floatArrayOf(0f, 0f, w, 0f, w + s, h, -s, h)
+        }
+        val matrix = Matrix()
+        matrix.setPolyToPoly(src, 0, dst, 0, 4)
+        val out = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        canvas.drawBitmap(source, matrix, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+        // Subtle center crop to eliminate black triangular borders after keystone transform
+        val insetRatio = (kotlin.math.abs(shift) / w * 1.15f).coerceIn(0f, 0.10f)
+        val cx = (source.width * insetRatio).toInt()
+        val cy = (source.height * insetRatio * 0.5f).toInt()
+        val cw = (source.width - cx * 2).coerceAtLeast(1)
+        val ch = (source.height - cy * 2).coerceAtLeast(1)
+        val cropped = Bitmap.createBitmap(out, cx, cy, cw, ch)
+        if (cropped != out) out.recycle()
+        return cropped
+    }
+
     fun applyLeitzLookWithOptionalLut(
         context: Context,
         source: Bitmap,
@@ -403,13 +445,18 @@ object ColorGrading {
         monochromFilter: MonochromOpticalFilter = MonochromOpticalFilter.ORANGE,
         lookIntensity: Float = 1.0f,
         aperture: Float = 2.0f,
-        blackMistFilter: BlackMistFilter = BlackMistFilter.OFF
+        blackMistFilter: BlackMistFilter = BlackMistFilter.OFF,
+        monochromToning: MonochromToning = MonochromToning.NEUTRAL,
+        lens: LensSimulation? = null
     ): Bitmap {
         val base = if (!customLutUri.isNullOrBlank()) {
             val lut = CubeLutParser.parseFromUri(context, customLutUri)
             if (lut != null) CubeLutParser.applyLutToBitmap(source, lut) else source
         } else source
-        return applyLeitzLook(base, look, applyVignette, applyGrain, applyToneCurve, applyHalation, monochromFilter, lookIntensity, aperture, blackMistFilter)
+        return applyLeitzLook(
+            base, look, applyVignette, applyGrain, applyToneCurve, applyHalation,
+            monochromFilter, lookIntensity, aperture, blackMistFilter, monochromToning, lens
+        )
     }
 
     fun applyLeitzLook(
@@ -422,11 +469,34 @@ object ColorGrading {
         monochromFilter: MonochromOpticalFilter = MonochromOpticalFilter.ORANGE,
         lookIntensity: Float = 1.0f,
         aperture: Float = 2.0f,
-        blackMistFilter: BlackMistFilter = BlackMistFilter.OFF
+        blackMistFilter: BlackMistFilter = BlackMistFilter.OFF,
+        monochromToning: MonochromToning = MonochromToning.NEUTRAL,
+        lens: LensSimulation? = null
     ): Bitmap {
         val output = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(output)
-        val cm = buildColorMatrix(look, monochromFilter)
+        val cm = buildColorMatrix(look, monochromFilter, monochromToning)
+        // Subtle lens-specific color warmth & micro-contrast signature
+        if (lens != null && look != LeitzLookProfile.MONOCHROM && look != LeitzLookProfile.MONOCHROM_HC && look != LeitzLookProfile.L_LOG) {
+            val (lr, lg, lb, lContrast) = when (lens) {
+                LensSimulation.NOCTILUX_50 -> listOf(1.03f, 1.00f, 0.96f, 0.97f)
+                LensSimulation.SUMMILUX_28 -> listOf(1.01f, 1.00f, 0.99f, 1.04f)
+                LensSimulation.SUMMICRON_35 -> listOf(1.00f, 1.00f, 1.00f, 1.02f)
+                LensSimulation.SUMMICRON_75 -> listOf(1.02f, 1.01f, 0.98f, 1.00f)
+                LensSimulation.SUMMARIT_90 -> listOf(1.01f, 1.00f, 0.99f, 0.99f)
+            }
+            val lt = (-0.5f * lContrast + 0.5f) * 255f
+            cm.postConcat(
+                ColorMatrix(
+                    floatArrayOf(
+                        lr * lContrast, 0f, 0f, 0f, lt,
+                        0f, lg * lContrast, 0f, 0f, lt,
+                        0f, 0f, lb * lContrast, 0f, lt,
+                        0f, 0f, 0f, 1f, 0f
+                    )
+                )
+            )
+        }
         if (applyToneCurve) {
             val c = 1.08f
             val t = (-0.5f * c + 0.5f) * 255f
@@ -483,6 +553,16 @@ object ColorGrading {
         // Physical Tiffen / NiSi Black Mist diffusion filter (1/4 subtle, 1/2 dreamy cinema bloom)
         if (blackMistFilter != BlackMistFilter.OFF) {
             applyBlackMistFilter(output, canvas, blackMistFilter)
+        }
+
+        // Signature Noctilux 50mm f/0.95 open-aperture veiling glow
+        if (lens == LensSimulation.NOCTILUX_50 && aperture <= 1.4f) {
+            applySoftFocusGlow(output, intensity = 0.22f).let { glowed ->
+                if (glowed != output) {
+                    canvas.drawBitmap(glowed, 0f, 0f, null)
+                    glowed.recycle()
+                }
+            }
         }
 
         // Subtle vintage micro chromatic aberration / edge lens glow for wide apertures (f/0.95 - f/1.4)

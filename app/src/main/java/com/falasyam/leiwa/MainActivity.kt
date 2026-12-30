@@ -112,7 +112,11 @@ class MainActivity : ComponentActivity() {
                         shutterBlink = false
                     }
                     if (s.shutterSoundEnabled) {
-                        com.falasyam.leiwa.camera.audio.LeicaShutterSoundPlayer.play(s.leicaShutterSoundType)
+                        com.falasyam.leiwa.camera.audio.LeicaShutterSoundPlayer.play(
+                            type = s.leicaShutterSoundType,
+                            shutterSpeedDenominator = uiState.shutterSpeedDenominator,
+                            longExposureSeconds = uiState.longExposureSeconds
+                        )
                     }
                     cameraManager.capturePhoto(
                         look = uiState.activeLook,
@@ -144,11 +148,14 @@ class MainActivity : ComponentActivity() {
                         vintageSwirlyBokehEnabled = s.vintageSwirlyBokehEnabled,
                         lensDistortionCorrection = s.lensDistortionCorrection,
                         monochromFilter = s.monochromFilter,
+                        monochromToning = s.monochromToning,
                         blackMistFilter = s.blackMistFilter,
                         leicaBokehSignature = s.leicaBokehSignature,
                         lookIntensity = s.lookIntensity,
                         autoStraightenEnabled = s.autoStraightenEnabled,
+                        perspectiveControlEnabled = s.perspectiveControlEnabled,
                         horizonAngleDegrees = uiState.horizonAngleDegrees,
+                        pitchAngleDegrees = uiState.pitchAngleDegrees,
                         shutterSoundEnabled = s.shutterSoundEnabled,
                         geotaggingEnabled = s.geotaggingEnabled,
                         onSaved = onResult
