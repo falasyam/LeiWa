@@ -53,6 +53,7 @@ class GlMediaCodecVideoRecorder(
     private val fps: Int,
     private val bitrate: Int,
     private val orientationHint: Int,
+    private val deviceOrientationDegrees: Int = 0,
     private val activeLook: LeitzLookProfile,
     private val activeLens: LensSimulation,
     private val lookIntensity: Float,
@@ -107,12 +108,45 @@ class GlMediaCodecVideoRecorder(
     private val glColorMatrix3 = FloatArray(9)
     private val glColorOffset3 = FloatArray(3)
 
-    private val quadVertices = floatArrayOf(
-        -1f, -1f, 0f, 0f,
-         1f, -1f, 1f, 0f,
-        -1f,  1f, 0f, 1f,
-         1f,  1f, 1f, 1f
-    )
+    // Match output dimensions & texCoord rotation directly to physical phone orientation
+    // so orientationHint=0 works universally without double-rotation or squashing.
+    // On Android Camera2, SurfaceTexture.getTransformMatrix already rotates the sensor buffer
+    // into natural portrait space, so portrait uses standard UVs on (short x long) and
+    // landscape rotates UVs by 90/270 deg on (long x short).
+    private val isDeviceLandscape = deviceOrientationDegrees == 90 || deviceOrientationDegrees == 270
+    private val outWidth = if (isDeviceLandscape) maxOf(width, height) else minOf(width, height)
+    private val outHeight = if (isDeviceLandscape) minOf(width, height) else maxOf(width, height)
+
+    private val quadVertices = when (deviceOrientationDegrees) {
+        90 -> floatArrayOf(
+            // Landscape left (top of phone points left)
+            -1f, -1f, 1f, 0f,
+             1f, -1f, 1f, 1f,
+            -1f,  1f, 0f, 0f,
+             1f,  1f, 0f, 1f
+        )
+        270 -> floatArrayOf(
+            // Landscape right (top of phone points right)
+            -1f, -1f, 0f, 1f,
+             1f, -1f, 0f, 0f,
+            -1f,  1f, 1f, 1f,
+             1f,  1f, 1f, 0f
+        )
+        180 -> floatArrayOf(
+            // Portrait upside-down
+            -1f, -1f, 1f, 1f,
+             1f, -1f, 0f, 1f,
+            -1f,  1f, 1f, 0f,
+             1f,  1f, 0f, 0f
+        )
+        else -> floatArrayOf(
+            // Portrait upright (0 deg)
+            -1f, -1f, 0f, 0f,
+             1f, -1f, 1f, 0f,
+            -1f,  1f, 0f, 1f,
+             1f,  1f, 1f, 1f
+        )
+    }
     private val vertexBuffer: FloatBuffer = ByteBuffer
         .allocateDirect(quadVertices.size * 4)
         .order(ByteOrder.nativeOrder())
@@ -150,7 +184,7 @@ class GlMediaCodecVideoRecorder(
     private var uTimeLoc = -1
 
     fun prepare(): Surface? {
-        logger.log("prepare(): ${width}x${height} @ ${fps}fps, bitrate=$bitrate, rot=$orientationHint, look=${activeLook.name}")
+        logger.log("prepare(): cam=${width}x${height} -> out=${outWidth}x${outHeight} @ ${fps}fps, bitrate=$bitrate, devRot=$deviceOrientationDegrees, look=${activeLook.name}")
         val thread = HandlerThread("LeiWaVideoCodecGL").apply { start() }
         val handler = Handler(thread.looper)
         glThread = thread
@@ -184,8 +218,8 @@ class GlMediaCodecVideoRecorder(
 
     private fun initEncoderAndGl(): Boolean {
         return try {
-            // 1. Explicit H.264 MediaCodec encoder with Surface input
-            val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
+            // 1. Explicit H.264 MediaCodec encoder with Surface input matching final upright dimensions
+            val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, outWidth, outHeight).apply {
                 setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
                 setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
                 setInteger(MediaFormat.KEY_FRAME_RATE, fps)
@@ -199,11 +233,10 @@ class GlMediaCodecVideoRecorder(
             encoderInputSurface = surface
             logger.log("MediaCodec started: ${encoder.name}")
 
-            // 2. Dedicated MediaMuxer
+            // 2. Dedicated MediaMuxer (pixels are already rotated upright, so orientationHint = 0)
             val m = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-            if (orientationHint != 0) m.setOrientationHint(orientationHint)
             muxer = m
-            logger.log("MediaMuxer created: ${outputFile.name}, orientationHint=$orientationHint")
+            logger.log("MediaMuxer created: ${outputFile.name}, out=${outWidth}x${outHeight}, orientationHint=0")
 
             // 3. EGL14 context bound to MediaCodec input surface
             eglDisplay = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
@@ -367,11 +400,14 @@ class GlMediaCodecVideoRecorder(
             st.updateTexImage()
             if (!recordingActive) return
             st.getTransformMatrix(texMatrix)
+            if (renderedFrames == 0L) {
+                logger.log("texMatrix=${texMatrix.joinToString(",") { "%.2f".format(it) }}")
+            }
 
             // Drain encoder output BEFORE pushing next frame to keep pipeline flowing
             drainEncoder(endOfStream = false)
 
-            GLES20.glViewport(0, 0, width, height)
+            GLES20.glViewport(0, 0, outWidth, outHeight)
             GLES20.glClearColor(0f, 0f, 0f, 1f)
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
             GLES20.glUseProgram(programId)

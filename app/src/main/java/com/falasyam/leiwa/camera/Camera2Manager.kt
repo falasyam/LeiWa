@@ -858,7 +858,8 @@ class Camera2Manager(
                 height = videoHeight,
                 fps = targetFps,
                 bitrate = videoBitrate,
-                orientationHint = recordingOrientationDegrees,
+                orientationHint = 0,
+                deviceOrientationDegrees = deviceOrientationDegrees,
                 activeLook = activeLook,
                 activeLens = activeLens,
                 lookIntensity = lookIntensity,
@@ -880,6 +881,7 @@ class Camera2Manager(
             val recorderSurface: Surface
             if (codecSurface != null) {
                 logger.log("Using GlMediaCodecVideoRecorder primary path")
+                recordingOrientationDegrees = 0 // Pixels are already baked upright by GL
                 glMediaCodecRecorder = codecRecorder
                 mediaRecorder = null
                 glVideoFilterBridge = null
