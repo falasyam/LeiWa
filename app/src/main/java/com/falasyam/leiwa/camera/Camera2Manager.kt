@@ -1503,7 +1503,7 @@ class Camera2Manager(
             append("Look=${look.displayName} (${(lookIntensity * 100).toInt()}%)")
             append(" | Lens=${lens.label}")
             if (blackMistFilter != BlackMistFilter.OFF) append(" | BlackMist=${blackMistFilter.label}")
-            if (look == LeitzLookProfile.MONOCHROM || look == LeitzLookProfile.MONOCHROM_HC) {
+            if (look == LeitzLookProfile.MONOCHROM || look == LeitzLookProfile.MONOCHROM_HC || look == LeitzLookProfile.BW_NAT) {
                 append(" | MonoFilter=${monochromFilter.label} | Toning=${monochromToning.label}")
             }
             if (applyBokeh) append(" | Bokeh=${leicaBokehSignature.label} f/${"%.1f".format(Locale.US, aperture)}")

@@ -63,6 +63,58 @@ object ColorGrading {
                     )
                 }
             }
+            LeitzLookProfile.LEICA_BLUE -> {
+                // Leica Blue: crisp Ektachrome-inspired cool blue shadows & restrained highlights
+                ColorMatrix().apply { setSaturation(0.95f) }.also {
+                    it.postConcat(
+                        ColorMatrix(
+                            floatArrayOf(
+                                1.04f, 0f, 0f, 0f, -10f,
+                                0f, 1.08f, 0f, 0f, -6f,
+                                0f, 0f, 1.18f, 0f, 6f,
+                                0f, 0f, 0f, 1f, 0f
+                            )
+                        )
+                    )
+                }
+            }
+            LeitzLookProfile.LEICA_CHROME -> {
+                // Leica Chrome: softly desaturated warm film-chrome slide aesthetic
+                ColorMatrix().apply { setSaturation(0.72f) }.also {
+                    it.postConcat(
+                        ColorMatrix(
+                            floatArrayOf(
+                                1.16f, 0f, 0f, 0f, -10f,
+                                0f, 1.13f, 0f, 0f, -12f,
+                                0f, 0f, 1.06f, 0f, -18f,
+                                0f, 0f, 0f, 1f, 0f
+                            )
+                        )
+                    )
+                }
+            }
+            LeitzLookProfile.BW_NAT -> {
+                // Leica BW NAT: natural tonal B&W with open shadows and gentle highlight roll-off
+                ColorMatrix(
+                    floatArrayOf(
+                        bwR, bwG, bwB, 0f, 0f,
+                        bwR, bwG, bwB, 0f, 0f,
+                        bwR, bwG, bwB, 0f, 0f,
+                        0f, 0f, 0f, 1f, 0f
+                    )
+                ).also {
+                    it.postConcat(
+                        ColorMatrix(
+                            floatArrayOf(
+                                1.12f * tonR, 0f, 0f, 0f, -12f,
+                                0f, 1.12f * tonG, 0f, 0f, -12f,
+                                0f, 0f, 1.12f * tonB, 0f, -12f,
+                                0f, 0f, 0f, 1f, 0f
+                            )
+                        )
+                    )
+                }
+            }
             LeitzLookProfile.MONOCHROM -> {
                 // Leica M Monochrom with selectable optical filter weighting & toning
                 ColorMatrix(
@@ -501,7 +553,7 @@ object ColorGrading {
             )
         }
         // Subtle lens-specific color warmth & micro-contrast signature
-        if (lens != null && look != LeitzLookProfile.MONOCHROM && look != LeitzLookProfile.MONOCHROM_HC && look != LeitzLookProfile.L_LOG) {
+        if (lens != null && look != LeitzLookProfile.MONOCHROM && look != LeitzLookProfile.MONOCHROM_HC && look != LeitzLookProfile.BW_NAT && look != LeitzLookProfile.L_LOG) {
             val (lr, lg, lb, lContrast) = when (lens) {
                 LensSimulation.NOCTILUX_50 -> listOf(1.03f, 1.00f, 0.96f, 0.97f)
                 LensSimulation.SUMMILUX_28 -> listOf(1.01f, 1.00f, 0.99f, 1.04f)
@@ -545,7 +597,8 @@ object ColorGrading {
                 output,
                 strength = when (look) {
                     LeitzLookProfile.MONOCHROM, LeitzLookProfile.MONOCHROM_HC -> 0.28f
-                    LeitzLookProfile.AUTHENTIC, LeitzLookProfile.VIBRANT -> 0.20f
+                    LeitzLookProfile.BW_NAT -> 0.18f
+                    LeitzLookProfile.AUTHENTIC, LeitzLookProfile.VIBRANT, LeitzLookProfile.LEICA_BLUE, LeitzLookProfile.LEICA_CHROME -> 0.20f
                     else -> 0.14f
                 }
             )

@@ -39,7 +39,7 @@ Daftar fitur khas **Leica × Xiaomi** (12S Ultra / 13 Ultra / 14 Ultra / 15 Ultr
 - Dapat disimpan per *recipe* dan diterapkan di viewfinder & hasil foto.
 
 ### 3. Filter Leica Classic Tambahan (Leica Blue, Leica Chrome, BW NAT)
-- **Status:** `[ ] Belum dikerjakan`
+- **Status:** `[x] Selesai`
 - **Prioritas:** Tinggi
 - **Deskripsi:** Menambahkan profil **Leica Blue** (nada biru-dingin ala slide Ektachrome), **Leica Chrome** (desaturasi hangat lembut), dan **BW NAT** (hitam putih kontras natural).
 

@@ -265,7 +265,7 @@ class LeitzGlRenderer(
         glColorOffset3[1] = m[9] / 255f
         glColorOffset3[2] = m[14] / 255f
 
-        val isMono = activeLook == LeitzLookProfile.MONOCHROM || activeLook == LeitzLookProfile.MONOCHROM_HC
+        val isMono = activeLook == LeitzLookProfile.MONOCHROM || activeLook == LeitzLookProfile.MONOCHROM_HC || activeLook == LeitzLookProfile.BW_NAT
         val (tonR, tonG, tonB) = when (monochromToning) {
             MonochromToning.NEUTRAL -> Triple(1.0f, 1.0f, 1.0f)
             MonochromToning.WARM_SILVER -> Triple(1.06f, 1.01f, 0.92f)

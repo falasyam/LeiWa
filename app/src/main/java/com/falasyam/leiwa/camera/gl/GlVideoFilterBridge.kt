@@ -286,7 +286,7 @@ class GlVideoFilterBridge(
                 if (uLutSizeLoc >= 0) GLES20.glUniform1f(uLutSizeLoc, 0f)
             }
 
-            val isMono = activeLook == LeitzLookProfile.MONOCHROM || activeLook == LeitzLookProfile.MONOCHROM_HC
+            val isMono = activeLook == LeitzLookProfile.MONOCHROM || activeLook == LeitzLookProfile.MONOCHROM_HC || activeLook == LeitzLookProfile.BW_NAT
             val (tonR, tonG, tonB) = when (monochromToning) {
                 MonochromToning.NEUTRAL -> Triple(1.0f, 1.0f, 1.0f)
                 MonochromToning.WARM_SILVER -> Triple(1.06f, 1.01f, 0.92f)

@@ -22,6 +22,9 @@ enum class FastshotDistance(val label: String, val focusValue: Float) {
 enum class LeitzLookProfile(val displayName: String, val contrast: Float, val saturation: Float) {
     AUTHENTIC("Leica Authentic", 1.15f, 0.92f),
     VIBRANT("Leica Vibrant", 1.20f, 1.18f),
+    LEICA_BLUE("Leica Blue", 1.14f, 0.96f),
+    LEICA_CHROME("Leica Chrome", 1.18f, 0.72f),
+    BW_NAT("Leica BW NAT", 1.12f, 0.0f),
     MONOCHROM("Leitz Monochrom", 1.30f, 0.0f),
     MONOCHROM_HC("Monochrom HC", 1.65f, 0.0f),
     CINE_CLASSIC("Leitz Cine Classic", 1.10f, 0.85f),

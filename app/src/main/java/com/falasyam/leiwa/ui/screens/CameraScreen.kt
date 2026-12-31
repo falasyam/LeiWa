@@ -1200,7 +1200,7 @@ fun CameraScreen(
                             }
                             .padding(horizontal = 6.dp, vertical = 3.dp)
                     )
-                    if (state.activeLook == LeitzLookProfile.MONOCHROM || state.activeLook == LeitzLookProfile.MONOCHROM_HC) {
+                    if (state.activeLook == LeitzLookProfile.MONOCHROM || state.activeLook == LeitzLookProfile.MONOCHROM_HC || state.activeLook == LeitzLookProfile.BW_NAT) {
                         Text(
                             text = "F:${state.settings.monochromFilter.label}",
                             color = LeicaAmber,
