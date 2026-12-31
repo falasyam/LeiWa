@@ -329,6 +329,28 @@ fun SettingsScreen(
                     }
                 }
 
+                SettingLabel("Star Filter (Cross-Screen GPU)")
+                ScrollableChipRow {
+                    StarFilter.entries.forEach { sf ->
+                        LeicaChip(
+                            label = sf.label,
+                            selected = settings.starFilter == sf,
+                            onClick = { onUpdateSettings(settings.copy(starFilter = sf)) }
+                        )
+                    }
+                }
+
+                SettingLabel("Super Takumar Vintage Flare (GPU)")
+                ScrollableChipRow {
+                    TakumarFlare.entries.forEach { fl ->
+                        LeicaChip(
+                            label = fl.label,
+                            selected = settings.takumarFlare == fl,
+                            onClick = { onUpdateSettings(settings.copy(takumarFlare = fl)) }
+                        )
+                    }
+                }
+
                 SettingLabel("Filter Optik Monochrom")
                 ScrollableChipRow {
                     MonochromOpticalFilter.entries.forEach { f ->

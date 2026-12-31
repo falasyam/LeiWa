@@ -23,6 +23,8 @@ uniform float uEnableZebra;
 uniform float uEnableHalation;
 uniform float uEnableSwirlyBokeh;
 uniform float uEnableCinematic;
+uniform float uStarPoints;
+uniform float uTakumarFlare;
 uniform float uBlackMist;
 uniform float uLensGlow;
 uniform float uTime;
@@ -137,6 +139,54 @@ void main() {
         vec3 avg = (b1 + b2 + b3 + b4) * 0.25;
         float hl = smoothstep(0.76, 1.0, lumaOf(avg));
         rgb += vec3(0.95, 0.34, 0.12) * hl * 0.40;
+    }
+
+    // Optional Cross-Screen Star Filter (4 / 6 / 8-point diffraction spikes)
+    if (uStarPoints > 1.0) {
+        int axes = uStarPoints > 7.0 ? 4 : (uStarPoints > 5.0 ? 3 : 2);
+        float baseAngle = 0.78539816;
+        float stepAngle = 3.14159265 / float(axes);
+        float stScale = 0.0052;
+        vec3 starAcc = vec3(0.0);
+        for (int a = 0; a < 4; a++) {
+            if (a >= axes) break;
+            float ang = baseAngle + float(a) * stepAngle;
+            vec2 dir = vec2(cos(ang), sin(ang)) * stScale;
+            for (int s = 1; s <= 10; s++) {
+                float fs = float(s);
+                float w = exp(-fs * 0.27);
+                vec3 c1 = texture2D(sTexture, clamp(sampleCoord + dir * fs, 0.0, 1.0)).rgb;
+                vec3 c2 = texture2D(sTexture, clamp(sampleCoord - dir * fs, 0.0, 1.0)).rgb;
+                float b1 = smoothstep(0.80, 0.99, lumaOf(c1));
+                float b2 = smoothstep(0.80, 0.99, lumaOf(c2));
+                vec3 disp = mix(vec3(1.05, 0.96, 0.86), vec3(0.76, 0.92, 1.15), fs / 10.0);
+                starAcc += (c1 * b1 * b1 + c2 * b2 * b2) * disp * w * 0.14;
+            }
+        }
+        rgb = vec3(1.0) - (vec3(1.0) - clamp(rgb, 0.0, 1.0)) * (vec3(1.0) - clamp(starAcc, 0.0, 1.0));
+    }
+
+    // Optional Super Takumar Vintage Flare (mirrored ghost orbs + warm thorium wash)
+    if (uTakumarFlare > 0.01) {
+        vec2 toCenter = vec2(0.5) - sampleCoord;
+        vec3 flareAcc = vec3(0.0);
+        for (int i = 0; i < 3; i++) {
+            float sc = (i == 0) ? 0.62 : ((i == 1) ? 1.28 : 1.92);
+            vec2 gUv = vec2(0.5) + toCenter * sc;
+            if (gUv.x >= 0.0 && gUv.x <= 1.0 && gUv.y >= 0.0 && gUv.y <= 1.0) {
+                vec3 gs = texture2D(sTexture, gUv).rgb;
+                float gl = smoothstep(0.74, 0.99, lumaOf(gs));
+                vec3 tint = (i == 0) ? vec3(1.0, 0.72, 0.30) :
+                            (i == 1) ? vec3(0.95, 0.42, 0.68) :
+                                       vec3(0.45, 0.85, 1.0);
+                flareAcc += gs * tint * (gl * gl) * 0.34;
+            }
+        }
+        vec2 wUv = mix(sampleCoord, vec2(0.5), 0.35);
+        float wLuma = smoothstep(0.62, 0.98, lumaOf(texture2D(sTexture, clamp(wUv, 0.0, 1.0)).rgb));
+        flareAcc += vec3(1.0, 0.74, 0.34) * (wLuma * wLuma) * 0.22;
+        rgb = vec3(1.0) - (vec3(1.0) - clamp(rgb, 0.0, 1.0)) * (vec3(1.0) - clamp(flareAcc * uTakumarFlare, 0.0, 1.0));
+        rgb = mix(rgb, rgb * 0.95 + vec3(0.025, 0.016, 0.004), uTakumarFlare * 0.25);
     }
 
     // Optional Leica Tone Curve

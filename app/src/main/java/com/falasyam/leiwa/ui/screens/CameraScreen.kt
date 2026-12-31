@@ -114,6 +114,8 @@ fun CameraScreen(
     shutterBlink: Boolean = false,
     liveBokehPreview: Bitmap? = null,
     onBlackMistFilterChange: (BlackMistFilter) -> Unit = {},
+    onStarFilterChange: (StarFilter) -> Unit = {},
+    onTakumarFlareChange: (TakumarFlare) -> Unit = {},
     onBokehSignatureChange: (LeicaBokehSignature) -> Unit = {},
     onVideoSlowShutterChanged: (VideoSlowShutter) -> Unit = {},
     onToggleVideoCinematic: () -> Unit = {},
@@ -1198,6 +1200,36 @@ fun CameraScreen(
                                 val all = BlackMistFilter.entries
                                 val next = all[(all.indexOf(state.settings.blackMistFilter) + 1) % all.size]
                                 onBlackMistFilterChange(next)
+                            }
+                            .padding(horizontal = 6.dp, vertical = 3.dp)
+                    )
+                    Text(
+                        text = "★:${state.settings.starFilter.label}",
+                        color = if (state.settings.starFilter != StarFilter.OFF) LeicaAmber else LeicaGray,
+                        fontSize = 10.sp,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(Color.Black.copy(alpha = 0.68f))
+                            .border(1.dp, if (state.settings.starFilter != StarFilter.OFF) LeicaAmber else LeicaBorder, RoundedCornerShape(4.dp))
+                            .clickable {
+                                val all = StarFilter.entries
+                                val next = all[(all.indexOf(state.settings.starFilter) + 1) % all.size]
+                                onStarFilterChange(next)
+                            }
+                            .padding(horizontal = 6.dp, vertical = 3.dp)
+                    )
+                    Text(
+                        text = "FLR:${state.settings.takumarFlare.label}",
+                        color = if (state.settings.takumarFlare != TakumarFlare.OFF) LeicaAmber else LeicaGray,
+                        fontSize = 10.sp,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(Color.Black.copy(alpha = 0.68f))
+                            .border(1.dp, if (state.settings.takumarFlare != TakumarFlare.OFF) LeicaAmber else LeicaBorder, RoundedCornerShape(4.dp))
+                            .clickable {
+                                val all = TakumarFlare.entries
+                                val next = all[(all.indexOf(state.settings.takumarFlare) + 1) % all.size]
+                                onTakumarFlareChange(next)
                             }
                             .padding(horizontal = 6.dp, vertical = 3.dp)
                     )

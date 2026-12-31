@@ -14,6 +14,8 @@ import com.falasyam.leiwa.model.LeitzLookProfile
 import com.falasyam.leiwa.model.LensSimulation
 import com.falasyam.leiwa.model.MonochromOpticalFilter
 import com.falasyam.leiwa.model.MonochromToning
+import com.falasyam.leiwa.model.StarFilter
+import com.falasyam.leiwa.model.TakumarFlare
 
 @Composable
 fun LeitzGlViewfinder(
@@ -24,6 +26,8 @@ fun LeitzGlViewfinder(
     monochromFilter: MonochromOpticalFilter = MonochromOpticalFilter.ORANGE,
     monochromToning: MonochromToning = MonochromToning.NEUTRAL,
     blackMistFilter: BlackMistFilter = BlackMistFilter.OFF,
+    starFilter: StarFilter = StarFilter.OFF,
+    takumarFlare: TakumarFlare = TakumarFlare.OFF,
     customLutUri: String? = null,
     enableVignette: Boolean,
     enableGrain: Boolean,
@@ -45,6 +49,8 @@ fun LeitzGlViewfinder(
     renderer.monochromFilter = monochromFilter
     renderer.monochromToning = monochromToning
     renderer.blackMistFilter = blackMistFilter
+    renderer.starFilter = starFilter
+    renderer.takumarFlare = takumarFlare
     renderer.customLutUri = customLutUri
     renderer.enableVignette = enableVignette
     renderer.enableGrain = enableGrain

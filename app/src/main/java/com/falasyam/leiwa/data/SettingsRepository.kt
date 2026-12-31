@@ -60,6 +60,8 @@ class SettingsRepository(private val context: Context) {
         val MONOCHROM_FILTER = stringPreferencesKey("monochrom_filter")
         val MONOCHROM_TONING = stringPreferencesKey("monochrom_toning")
         val BLACK_MIST_FILTER = stringPreferencesKey("black_mist_filter")
+        val STAR_FILTER = stringPreferencesKey("star_filter")
+        val TAKUMAR_FLARE = stringPreferencesKey("takumar_flare")
         val BOKEH_SIGNATURE = stringPreferencesKey("leica_bokeh_signature")
         val LOOK_INTENSITY = floatPreferencesKey("look_intensity")
         val STYLE_TONE = floatPreferencesKey("style_tone")
@@ -127,6 +129,8 @@ class SettingsRepository(private val context: Context) {
             monochromFilter = prefs[Keys.MONOCHROM_FILTER]?.let { n -> MonochromOpticalFilter.entries.find { it.name == n } } ?: MonochromOpticalFilter.ORANGE,
             monochromToning = prefs[Keys.MONOCHROM_TONING]?.let { n -> MonochromToning.entries.find { it.name == n } } ?: MonochromToning.NEUTRAL,
             blackMistFilter = prefs[Keys.BLACK_MIST_FILTER]?.let { n -> BlackMistFilter.entries.find { it.name == n } } ?: BlackMistFilter.OFF,
+            starFilter = prefs[Keys.STAR_FILTER]?.let { n -> StarFilter.entries.find { it.name == n } } ?: StarFilter.OFF,
+            takumarFlare = prefs[Keys.TAKUMAR_FLARE]?.let { n -> TakumarFlare.entries.find { it.name == n } } ?: TakumarFlare.OFF,
             leicaBokehSignature = prefs[Keys.BOKEH_SIGNATURE]?.let { n -> LeicaBokehSignature.entries.find { it.name == n } } ?: LeicaBokehSignature.PORTRAIT_75MM,
             lookIntensity = (prefs[Keys.LOOK_INTENSITY] ?: 1.0f).coerceIn(0f, 1f),
             styleTone = (prefs[Keys.STYLE_TONE] ?: 0f).coerceIn(-1f, 1f),
@@ -320,6 +324,8 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.MONOCHROM_FILTER] = s.monochromFilter.name
             prefs[Keys.MONOCHROM_TONING] = s.monochromToning.name
             prefs[Keys.BLACK_MIST_FILTER] = s.blackMistFilter.name
+            prefs[Keys.STAR_FILTER] = s.starFilter.name
+            prefs[Keys.TAKUMAR_FLARE] = s.takumarFlare.name
             prefs[Keys.BOKEH_SIGNATURE] = s.leicaBokehSignature.name
             prefs[Keys.LOOK_INTENSITY] = s.lookIntensity
             prefs[Keys.STYLE_TONE] = s.styleTone

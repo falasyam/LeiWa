@@ -39,6 +39,7 @@ import com.falasyam.leiwa.camera.depth.DepthBokehRenderer
 import com.falasyam.leiwa.camera.depth.DepthEstimator
 import com.falasyam.leiwa.camera.depth.GpuBokehRenderer
 import com.falasyam.leiwa.camera.gl.GlVideoFilterBridge
+import com.falasyam.leiwa.camera.gl.GpuOpticsRenderer
 import com.falasyam.leiwa.model.*
 import java.io.File
 import java.text.SimpleDateFormat
@@ -805,6 +806,8 @@ class Camera2Manager(
         enableHalation: Boolean = false,
         enableSwirlyBokeh: Boolean = false,
         enableCinematic: Boolean = false,
+        starFilter: StarFilter = StarFilter.OFF,
+        takumarFlare: TakumarFlare = TakumarFlare.OFF,
         shutterSoundEnabled: Boolean,
         onStarted: () -> Unit,
         onError: (String) -> Unit
@@ -905,7 +908,9 @@ class Camera2Manager(
                 enableToneCurve = enableToneCurve,
                 enableHalation = enableHalation,
                 enableSwirlyBokeh = enableSwirlyBokeh,
-                enableCinematic = enableCinematic
+                enableCinematic = enableCinematic,
+                starFilter = starFilter,
+                takumarFlare = takumarFlare
             )
             val filteredSurface = bridge.start()
             val recorderSurface = if (filteredSurface != null) {
@@ -1117,6 +1122,8 @@ class Camera2Manager(
         monochromFilter: MonochromOpticalFilter = MonochromOpticalFilter.ORANGE,
         monochromToning: MonochromToning = MonochromToning.NEUTRAL,
         blackMistFilter: BlackMistFilter = BlackMistFilter.OFF,
+        starFilter: StarFilter = StarFilter.OFF,
+        takumarFlare: TakumarFlare = TakumarFlare.OFF,
         leicaBokehSignature: LeicaBokehSignature = LeicaBokehSignature.PORTRAIT_75MM,
         lookIntensity: Float = 1.0f,
         styleTone: Float = 0f,
@@ -1196,6 +1203,8 @@ class Camera2Manager(
                 monochromFilter = monochromFilter,
                 monochromToning = monochromToning,
                 blackMistFilter = blackMistFilter,
+                starFilter = starFilter,
+                takumarFlare = takumarFlare,
                 leicaBokehSignature = leicaBokehSignature,
                 lookIntensity = lookIntensity,
                 styleTone = styleTone,
@@ -1458,6 +1467,8 @@ class Camera2Manager(
         monochromFilter: MonochromOpticalFilter = MonochromOpticalFilter.ORANGE,
         monochromToning: MonochromToning = MonochromToning.NEUTRAL,
         blackMistFilter: BlackMistFilter = BlackMistFilter.OFF,
+        starFilter: StarFilter = StarFilter.OFF,
+        takumarFlare: TakumarFlare = TakumarFlare.OFF,
         leicaBokehSignature: LeicaBokehSignature = LeicaBokehSignature.PORTRAIT_75MM,
         lookIntensity: Float = 1.0f,
         styleTone: Float = 0f,
@@ -1565,6 +1576,8 @@ class Camera2Manager(
             append("Look=${look.displayName} (${(lookIntensity * 100).toInt()}%)")
             append(" | Lens=${lens.label}")
             if (blackMistFilter != BlackMistFilter.OFF) append(" | BlackMist=${blackMistFilter.label}")
+            if (starFilter != StarFilter.OFF) append(" | Star=${starFilter.label}")
+            if (takumarFlare != TakumarFlare.OFF) append(" | TakumarFlare=${takumarFlare.label}")
             if (look == LeitzLookProfile.MONOCHROM || look == LeitzLookProfile.MONOCHROM_HC || look == LeitzLookProfile.BW_NAT) {
                 append(" | MonoFilter=${monochromFilter.label} | Toning=${monochromToning.label}")
             }
@@ -1606,7 +1619,8 @@ class Camera2Manager(
                 val styled = if (leicaBokehSignature == LeicaBokehSignature.SOFT_90MM) {
                     ColorGrading.applySoftFocusGlow(bokehBitmap, intensity = 0.28f)
                 } else bokehBitmap
-                val finalBitmap = if (watermarkEnabled) applyWatermark(styled, aperture) else styled
+                val fxBitmap = GpuOpticsRenderer.apply(context, styled, starFilter, takumarFlare)
+                val finalBitmap = if (watermarkEnabled) applyWatermark(fxBitmap, aperture) else fxBitmap
                 val thumb = createSquareThumbnail(finalBitmap)
                 mainHandler.post { onThumbnailUpdated(thumb) }
                 val name = writeBitmapToMediaStore(finalBitmap, look, location, exifMeta, sharedTimestamp)
@@ -1616,7 +1630,8 @@ class Camera2Manager(
             val baseBitmap = if (vintageSwirlyBokehEnabled) {
                 applySwirlyEdgeOverlay(graded)
             } else graded
-            val finalBitmap = if (watermarkEnabled) applyWatermark(baseBitmap, lens.maxAperture) else baseBitmap
+            val fxBitmap = GpuOpticsRenderer.apply(context, baseBitmap, starFilter, takumarFlare)
+            val finalBitmap = if (watermarkEnabled) applyWatermark(fxBitmap, lens.maxAperture) else fxBitmap
             val thumb = createSquareThumbnail(finalBitmap)
             mainHandler.post { onThumbnailUpdated(thumb) }
             val name = writeBitmapToMediaStore(finalBitmap, look, location, exifMeta, sharedTimestamp)

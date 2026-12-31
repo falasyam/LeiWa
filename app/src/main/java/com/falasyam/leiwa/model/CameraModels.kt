@@ -145,6 +145,19 @@ enum class BlackMistFilter(val label: String) {
     HALF("1/2")
 }
 
+enum class StarFilter(val label: String, val points: Int) {
+    OFF("Off", 0),
+    FOUR("4-Pt", 4),
+    SIX("6-Pt", 6),
+    EIGHT("8-Pt", 8)
+}
+
+enum class TakumarFlare(val label: String, val strength: Float) {
+    OFF("Off", 0f),
+    SOFT("Soft", 0.5f),
+    STRONG("Strong", 1.0f)
+}
+
 enum class LeicaBokehSignature(val label: String) {
     STANDARD("Standar"),
     DOC_35MM_BW("35mm B&W"),
@@ -226,6 +239,8 @@ data class CameraSettings(
     val monochromFilter: MonochromOpticalFilter = MonochromOpticalFilter.ORANGE,
     val monochromToning: MonochromToning = MonochromToning.NEUTRAL,
     val blackMistFilter: BlackMistFilter = BlackMistFilter.OFF,
+    val starFilter: StarFilter = StarFilter.OFF,
+    val takumarFlare: TakumarFlare = TakumarFlare.OFF,
     val leicaBokehSignature: LeicaBokehSignature = LeicaBokehSignature.PORTRAIT_75MM,
     val lookIntensity: Float = 1.0f,
     val styleTone: Float = 0f,       // -1f..+1f (exposure/brightness curve)

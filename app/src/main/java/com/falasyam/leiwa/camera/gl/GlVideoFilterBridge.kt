@@ -24,6 +24,8 @@ import com.falasyam.leiwa.model.LeitzLookProfile
 import com.falasyam.leiwa.model.LensSimulation
 import com.falasyam.leiwa.model.MonochromOpticalFilter
 import com.falasyam.leiwa.model.MonochromToning
+import com.falasyam.leiwa.model.StarFilter
+import com.falasyam.leiwa.model.TakumarFlare
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
@@ -56,7 +58,9 @@ class GlVideoFilterBridge(
     private val enableToneCurve: Boolean = true,
     private val enableHalation: Boolean = false,
     private val enableSwirlyBokeh: Boolean = false,
-    private val enableCinematic: Boolean = false
+    private val enableCinematic: Boolean = false,
+    private val starFilter: StarFilter = StarFilter.OFF,
+    private val takumarFlare: TakumarFlare = TakumarFlare.OFF
 ) : SurfaceTexture.OnFrameAvailableListener {
 
     private var glThread: HandlerThread? = null
@@ -120,6 +124,8 @@ class GlVideoFilterBridge(
     private var uEnableHalationLoc = -1
     private var uEnableSwirlyBokehLoc = -1
     private var uEnableCinematicLoc = -1
+    private var uStarPointsLoc = -1
+    private var uTakumarFlareLoc = -1
     private var uTimeLoc = -1
 
     fun start(): Surface? {
@@ -209,6 +215,8 @@ class GlVideoFilterBridge(
             uEnableHalationLoc = GLES20.glGetUniformLocation(programId, "uEnableHalation")
             uEnableSwirlyBokehLoc = GLES20.glGetUniformLocation(programId, "uEnableSwirlyBokeh")
             uEnableCinematicLoc = GLES20.glGetUniformLocation(programId, "uEnableCinematic")
+            uStarPointsLoc = GLES20.glGetUniformLocation(programId, "uStarPoints")
+            uTakumarFlareLoc = GLES20.glGetUniformLocation(programId, "uTakumarFlare")
             uTimeLoc = GLES20.glGetUniformLocation(programId, "uTime")
 
             val textures = IntArray(1)
@@ -329,6 +337,8 @@ class GlVideoFilterBridge(
             if (uEnableHalationLoc >= 0) GLES20.glUniform1f(uEnableHalationLoc, if (enableHalation) 1f else 0f)
             if (uEnableSwirlyBokehLoc >= 0) GLES20.glUniform1f(uEnableSwirlyBokehLoc, if (enableSwirlyBokeh) 1f else 0f)
             if (uEnableCinematicLoc >= 0) GLES20.glUniform1f(uEnableCinematicLoc, if (enableCinematic) 1f else 0f)
+            if (uStarPointsLoc >= 0) GLES20.glUniform1f(uStarPointsLoc, starFilter.points.toFloat())
+            if (uTakumarFlareLoc >= 0) GLES20.glUniform1f(uTakumarFlareLoc, takumarFlare.strength)
             if (uTimeLoc >= 0) GLES20.glUniform1f(uTimeLoc, (SystemClock.uptimeMillis() % 10000L) / 1000f)
 
             vertexBuffer.position(0)

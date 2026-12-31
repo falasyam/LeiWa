@@ -154,6 +154,8 @@ class MainActivity : ComponentActivity() {
                         monochromFilter = s.monochromFilter,
                         monochromToning = s.monochromToning,
                         blackMistFilter = s.blackMistFilter,
+                        starFilter = s.starFilter,
+                        takumarFlare = s.takumarFlare,
                         leicaBokehSignature = s.leicaBokehSignature,
                         lookIntensity = s.lookIntensity,
                         styleTone = s.styleTone,
@@ -554,6 +556,8 @@ class MainActivity : ComponentActivity() {
                                         enableHalation = uiState.settings.vintageHalationEnabled,
                                         enableSwirlyBokeh = uiState.settings.vintageSwirlyBokehEnabled,
                                         enableCinematic = uiState.settings.videoCinematicEnabled,
+                                        starFilter = uiState.settings.starFilter,
+                                        takumarFlare = uiState.settings.takumarFlare,
                                         videoBitrate = uiState.supportedVideoProfiles.find {
                                             it.width == uiState.settings.selectedVideoWidth &&
                                             it.height == uiState.settings.selectedVideoHeight &&
@@ -752,6 +756,16 @@ class MainActivity : ComponentActivity() {
                         onBlackMistFilterChange = { bm ->
                             val updated = uiState.settings.copy(blackMistFilter = bm)
                             uiState = uiState.copy(settings = updated, lastCapturedInfo = "Black Mist: ${bm.label}")
+                            coroutineScope.launch { settingsRepo.saveSettings(updated) }
+                        },
+                        onStarFilterChange = { sf ->
+                            val updated = uiState.settings.copy(starFilter = sf)
+                            uiState = uiState.copy(settings = updated, lastCapturedInfo = "Star Filter: ${sf.label}")
+                            coroutineScope.launch { settingsRepo.saveSettings(updated) }
+                        },
+                        onTakumarFlareChange = { fl ->
+                            val updated = uiState.settings.copy(takumarFlare = fl)
+                            uiState = uiState.copy(settings = updated, lastCapturedInfo = "Takumar Flare: ${fl.label}")
                             coroutineScope.launch { settingsRepo.saveSettings(updated) }
                         },
                         onBokehSignatureChange = { sig ->
