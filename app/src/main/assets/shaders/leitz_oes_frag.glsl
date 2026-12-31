@@ -22,6 +22,7 @@ uniform float uEnableFocusPeaking;
 uniform float uEnableZebra;
 uniform float uEnableHalation;
 uniform float uEnableSwirlyBokeh;
+uniform float uEnableCinematic;
 uniform float uBlackMist;
 uniform float uLensGlow;
 uniform float uTime;
@@ -141,6 +142,25 @@ void main() {
     // Optional Leica Tone Curve
     if (uEnableToneCurve > 0.5) {
         rgb = applyLeicaToneCurve(clamp(rgb, 0.0, 1.0));
+    }
+
+    // Optional Cinematic Mode: shallow-DoF edge blur + subtle teal/warm filmic split-toning
+    if (uEnableCinematic > 0.5) {
+        float cineBlurMask = smoothstep(0.24, 0.68, length(centered * vec2(0.88, 1.18)));
+        if (cineBlurMask > 0.02) {
+            float rad = 0.0085 * cineBlurMask;
+            vec3 acc = vec3(0.0);
+            for (int k = 0; k < 8; k++) {
+                float a = float(k) * 0.78539816;
+                vec2 uvOff = vec2(cos(a), sin(a)) * rad;
+                acc += texture2D(sTexture, clamp(sampleCoord + uvOff, 0.0, 1.0)).rgb;
+            }
+            vec3 blurred = clamp(uColorMatrix * (acc * 0.125) + uColorOffset, 0.0, 1.0);
+            rgb = mix(rgb, blurred, cineBlurMask * 0.85);
+        }
+        // Subtle cinema shadow-teal / highlight-amber split tone
+        float cLuma = lumaOf(rgb);
+        rgb += mix(vec3(-0.022, 0.008, 0.032), vec3(0.032, 0.012, -0.020), smoothstep(0.25, 0.78, cLuma));
     }
 
     // Optional Classic Optical Vignette (scaled by active lens aperture)

@@ -55,7 +55,8 @@ class GlVideoFilterBridge(
     private val enableGrain: Boolean = true,
     private val enableToneCurve: Boolean = true,
     private val enableHalation: Boolean = false,
-    private val enableSwirlyBokeh: Boolean = false
+    private val enableSwirlyBokeh: Boolean = false,
+    private val enableCinematic: Boolean = false
 ) : SurfaceTexture.OnFrameAvailableListener {
 
     private var glThread: HandlerThread? = null
@@ -118,6 +119,7 @@ class GlVideoFilterBridge(
     private var uEnableZebraLoc = -1
     private var uEnableHalationLoc = -1
     private var uEnableSwirlyBokehLoc = -1
+    private var uEnableCinematicLoc = -1
     private var uTimeLoc = -1
 
     fun start(): Surface? {
@@ -206,6 +208,7 @@ class GlVideoFilterBridge(
             uEnableZebraLoc = GLES20.glGetUniformLocation(programId, "uEnableZebra")
             uEnableHalationLoc = GLES20.glGetUniformLocation(programId, "uEnableHalation")
             uEnableSwirlyBokehLoc = GLES20.glGetUniformLocation(programId, "uEnableSwirlyBokeh")
+            uEnableCinematicLoc = GLES20.glGetUniformLocation(programId, "uEnableCinematic")
             uTimeLoc = GLES20.glGetUniformLocation(programId, "uTime")
 
             val textures = IntArray(1)
@@ -325,6 +328,7 @@ class GlVideoFilterBridge(
             if (uEnableZebraLoc >= 0) GLES20.glUniform1f(uEnableZebraLoc, 0f)
             if (uEnableHalationLoc >= 0) GLES20.glUniform1f(uEnableHalationLoc, if (enableHalation) 1f else 0f)
             if (uEnableSwirlyBokehLoc >= 0) GLES20.glUniform1f(uEnableSwirlyBokehLoc, if (enableSwirlyBokeh) 1f else 0f)
+            if (uEnableCinematicLoc >= 0) GLES20.glUniform1f(uEnableCinematicLoc, if (enableCinematic) 1f else 0f)
             if (uTimeLoc >= 0) GLES20.glUniform1f(uTimeLoc, (SystemClock.uptimeMillis() % 10000L) / 1000f)
 
             vertexBuffer.position(0)

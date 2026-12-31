@@ -804,6 +804,7 @@ class Camera2Manager(
         enableToneCurve: Boolean = true,
         enableHalation: Boolean = false,
         enableSwirlyBokeh: Boolean = false,
+        enableCinematic: Boolean = false,
         shutterSoundEnabled: Boolean,
         onStarted: () -> Unit,
         onError: (String) -> Unit
@@ -903,7 +904,8 @@ class Camera2Manager(
                 enableGrain = enableGrain,
                 enableToneCurve = enableToneCurve,
                 enableHalation = enableHalation,
-                enableSwirlyBokeh = enableSwirlyBokeh
+                enableSwirlyBokeh = enableSwirlyBokeh,
+                enableCinematic = enableCinematic
             )
             val filteredSurface = bridge.start()
             val recorderSurface = if (filteredSurface != null) {

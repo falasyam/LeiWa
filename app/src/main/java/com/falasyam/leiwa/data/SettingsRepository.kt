@@ -20,6 +20,7 @@ class SettingsRepository(private val context: Context) {
         val VIDEO_HEIGHT = intPreferencesKey("video_height")
         val VIDEO_FPS = intPreferencesKey("video_fps")
         val VIDEO_EIS = booleanPreferencesKey("video_eis_enabled")
+        val VIDEO_CINEMATIC = booleanPreferencesKey("video_cinematic_enabled")
         val BOKEH = booleanPreferencesKey("bokeh_enabled")
         val DISTORTION = booleanPreferencesKey("distortion_correction")
         val VIGNETTE = booleanPreferencesKey("classic_vignette")
@@ -79,6 +80,7 @@ class SettingsRepository(private val context: Context) {
             selectedVideoHeight = prefs[Keys.VIDEO_HEIGHT] ?: 2160,
             selectedVideoFps = prefs[Keys.VIDEO_FPS] ?: 30,
             videoEisEnabled = prefs[Keys.VIDEO_EIS] ?: true,
+            videoCinematicEnabled = prefs[Keys.VIDEO_CINEMATIC] ?: false,
             bokehSimulation = prefs[Keys.BOKEH] ?: true,
             lensDistortionCorrection = prefs[Keys.DISTORTION] ?: true,
             classicVignette = prefs[Keys.VIGNETTE] ?: true,
@@ -264,6 +266,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.VIDEO_HEIGHT] = s.selectedVideoHeight
             prefs[Keys.VIDEO_FPS] = s.selectedVideoFps
             prefs[Keys.VIDEO_EIS] = s.videoEisEnabled
+            prefs[Keys.VIDEO_CINEMATIC] = s.videoCinematicEnabled
             prefs[Keys.BOKEH] = s.bokehSimulation
             prefs[Keys.DISTORTION] = s.lensDistortionCorrection
             prefs[Keys.VIGNETTE] = s.classicVignette

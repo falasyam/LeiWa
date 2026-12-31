@@ -114,7 +114,9 @@ fun CameraScreen(
     shutterBlink: Boolean = false,
     liveBokehPreview: Bitmap? = null,
     onBlackMistFilterChange: (BlackMistFilter) -> Unit = {},
-    onBokehSignatureChange: (LeicaBokehSignature) -> Unit = {}
+    onBokehSignatureChange: (LeicaBokehSignature) -> Unit = {},
+    onVideoSlowShutterChanged: (VideoSlowShutter) -> Unit = {},
+    onToggleVideoCinematic: () -> Unit = {}
 ) {
     val haptics = LocalHapticFeedback.current
     val context = LocalContext.current
@@ -650,7 +652,7 @@ fun CameraScreen(
             }
 
             // 2.39:1 Cinemascope Guide Bars (VIDEO mode)
-            if (state.currentMode == CameraMode.VIDEO && showCinemaScopeGuide) {
+            if (state.currentMode == CameraMode.VIDEO && (showCinemaScopeGuide || state.settings.videoCinematicEnabled)) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val targetHeight = size.width / 2.39f
                     if (targetHeight < size.height) {
@@ -1299,6 +1301,11 @@ fun CameraScreen(
                 CameraMode.VIDEO -> VideoControlsStrip(
                     state = state,
                     onVideoProfileSelected = onVideoProfileSelected,
+                    onVideoSlowShutterChanged = onVideoSlowShutterChanged,
+                    onToggleVideoCinematic = {
+                        if (!state.settings.videoCinematicEnabled) showCinemaScopeGuide = true
+                        onToggleVideoCinematic()
+                    },
                     showCinemaScopeGuide = showCinemaScopeGuide,
                     onToggleCinemaScopeGuide = { showCinemaScopeGuide = !showCinemaScopeGuide },
                     rackFocusA = rackFocusA,
@@ -1826,6 +1833,8 @@ private fun QuickLookStrip(
 private fun VideoControlsStrip(
     state: CameraUiState,
     onVideoProfileSelected: (VideoProfileOption) -> Unit = {},
+    onVideoSlowShutterChanged: (VideoSlowShutter) -> Unit = {},
+    onToggleVideoCinematic: () -> Unit = {},
     showCinemaScopeGuide: Boolean = false,
     onToggleCinemaScopeGuide: () -> Unit = {},
     rackFocusA: Float = 0.15f,
@@ -1837,6 +1846,7 @@ private fun VideoControlsStrip(
     onPullFocus: () -> Unit = {}
 ) {
     var showProfileMenu by remember { mutableStateOf(false) }
+    var showSlowShutterMenu by remember { mutableStateOf(false) }
     val profiles = if (state.supportedVideoProfiles.isNotEmpty()) state.supportedVideoProfiles else listOf(
         VideoProfileOption(3840, 2160, 30, 38_000_000, "4K UHD • 30fps"),
         VideoProfileOption(3840, 2160, 24, 32_000_000, "4K UHD • 24fps"),
@@ -1862,7 +1872,50 @@ private fun VideoControlsStrip(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("Shutter 180°", color = LeicaGray, fontSize = 12.sp)
+            // Interactive Slow Shutter Selector right in Video mode
+            Box {
+                val ssLabel = if (state.settings.videoSlowShutter == VideoSlowShutter.AUTO) {
+                    "SS: Auto ▾"
+                } else {
+                    "SS: ${state.settings.videoSlowShutter.label.substringBefore(" ")} ▾"
+                }
+                Text(
+                    text = ssLabel,
+                    color = if (state.settings.videoSlowShutter != VideoSlowShutter.AUTO) LeicaAmber else LeicaGray,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .border(
+                            1.dp,
+                            if (state.settings.videoSlowShutter != VideoSlowShutter.AUTO) LeicaAmber else LeicaBorder,
+                            RoundedCornerShape(4.dp)
+                        )
+                        .clickable(enabled = !state.isRecordingVideo) { showSlowShutterMenu = true }
+                        .padding(horizontal = 7.dp, vertical = 3.dp)
+                )
+                DropdownMenu(
+                    expanded = showSlowShutterMenu,
+                    onDismissRequest = { showSlowShutterMenu = false },
+                    modifier = Modifier.background(LeicaSurface)
+                ) {
+                    VideoSlowShutter.entries.forEach { ss ->
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    ss.label,
+                                    color = if (state.settings.videoSlowShutter == ss) LeicaAmber else LeicaWhite,
+                                    fontSize = 13.sp
+                                )
+                            },
+                            onClick = {
+                                showSlowShutterMenu = false
+                                onVideoSlowShutterChanged(ss)
+                            }
+                        )
+                    }
+                }
+            }
             Box {
                 Text(
                     if (state.isRecordingVideo) "MEREKAM • ${formatTime(state.recordingSeconds)}"
@@ -1904,24 +1957,38 @@ private fun VideoControlsStrip(
             Text("Stereo 48kHz", color = LeicaAmber, fontSize = 12.sp)
         }
 
-        // Cinema Guide (2.39:1) & Rack Focus (Focus Pull A <-> B)
+        // Cinematic Toggle, Cinema Guide (2.39:1) & Rack Focus (Focus Pull A <-> B)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = "2.39:1",
-                color = if (showCinemaScopeGuide) Color.Black else LeicaWhite,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(if (showCinemaScopeGuide) LeicaAmber else LeicaSurfaceVariant)
-                    .border(1.dp, if (showCinemaScopeGuide) LeicaAmber else LeicaBorder, RoundedCornerShape(4.dp))
-                    .clickable { onToggleCinemaScopeGuide() }
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
-            )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "CINE",
+                    color = if (state.settings.videoCinematicEnabled) Color.White else LeicaWhite,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(if (state.settings.videoCinematicEnabled) LeicaRed else LeicaSurfaceVariant)
+                        .border(1.dp, if (state.settings.videoCinematicEnabled) LeicaRed else LeicaBorder, RoundedCornerShape(4.dp))
+                        .clickable(enabled = !state.isRecordingVideo) { onToggleVideoCinematic() }
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+                Text(
+                    text = "2.39:1",
+                    color = if (showCinemaScopeGuide) Color.Black else LeicaWhite,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(if (showCinemaScopeGuide) LeicaAmber else LeicaSurfaceVariant)
+                        .border(1.dp, if (showCinemaScopeGuide) LeicaAmber else LeicaBorder, RoundedCornerShape(4.dp))
+                        .clickable { onToggleCinemaScopeGuide() }
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = "A ${(rackFocusA * 100).toInt()}%",

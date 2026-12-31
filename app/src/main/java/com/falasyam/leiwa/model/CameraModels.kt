@@ -171,6 +171,7 @@ data class CameraSettings(
     val selectedVideoHeight: Int = 2160,
     val selectedVideoFps: Int = 30,
     val videoEisEnabled: Boolean = true,
+    val videoCinematicEnabled: Boolean = false,
     val leicaWatermarkEnabled: Boolean = true,
     val bokehSimulation: Boolean = true,
     val lensDistortionCorrection: Boolean = true,

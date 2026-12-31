@@ -541,6 +541,7 @@ class MainActivity : ComponentActivity() {
                                         enableToneCurve = uiState.settings.toneCurveEnabled,
                                         enableHalation = uiState.settings.vintageHalationEnabled,
                                         enableSwirlyBokeh = uiState.settings.vintageSwirlyBokehEnabled,
+                                        enableCinematic = uiState.settings.videoCinematicEnabled,
                                         videoBitrate = uiState.supportedVideoProfiles.find {
                                             it.width == uiState.settings.selectedVideoWidth &&
                                             it.height == uiState.settings.selectedVideoHeight &&
@@ -756,6 +757,20 @@ class MainActivity : ComponentActivity() {
                                 selectedVideoFps = profile.fps
                             )
                             uiState = uiState.copy(settings = updated, lastCapturedInfo = "Video: ${profile.label}")
+                            coroutineScope.launch { settingsRepo.saveSettings(updated) }
+                        },
+                        onVideoSlowShutterChanged = { ss ->
+                            val updated = uiState.settings.copy(videoSlowShutter = ss)
+                            uiState = uiState.copy(settings = updated, lastCapturedInfo = "Slow Shutter: ${ss.label}")
+                            coroutineScope.launch { settingsRepo.saveSettings(updated) }
+                        },
+                        onToggleVideoCinematic = {
+                            val next = !uiState.settings.videoCinematicEnabled
+                            val updated = uiState.settings.copy(videoCinematicEnabled = next)
+                            uiState = uiState.copy(
+                                settings = updated,
+                                lastCapturedInfo = if (next) "Cinematic Mode: ON (Shallow DoF + Split Tone)" else "Cinematic Mode: OFF"
+                            )
                             coroutineScope.launch { settingsRepo.saveSettings(updated) }
                         },
                         onSaveRecipe = { recipeName ->
