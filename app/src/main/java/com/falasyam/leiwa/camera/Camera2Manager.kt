@@ -963,10 +963,11 @@ class Camera2Manager(
             configureSession(camera, listOf(previewSurface, recorderSurface), object : CameraCaptureSession.StateCallback() {
                 override fun onConfigured(session: CameraCaptureSession) {
                     captureSession = session
-                    updatePreview()
                     mediaRecorder?.start()
+                    glVideoFilterBridge?.markRecordingStarted()
                     audioGainRecorder?.start()
                     isRecording = true
+                    updatePreview()
                     if (shutterSoundEnabled) shutterSound.play(MediaActionSound.START_VIDEO_RECORDING)
                     mainHandler.post { onStarted() }
                 }

@@ -80,6 +80,8 @@ class GlVideoFilterBridge(
         private set
 
     @Volatile private var running = false
+    @Volatile private var recordingStarted = false
+    private var lastPtsNs = -1L
     private val texMatrix = FloatArray(16)
     private val glColorMatrix3 = FloatArray(9)
     private val glColorOffset3 = FloatArray(3)
@@ -269,11 +271,18 @@ class GlVideoFilterBridge(
         }
     }
 
+    fun markRecordingStarted() {
+        lastPtsNs = -1L
+        recordingStarted = true
+    }
+
     override fun onFrameAvailable(surfaceTexture: SurfaceTexture?) {
         if (!running) return
         val st = inputSurfaceTexture ?: return
         try {
             st.updateTexImage()
+            // Do not submit buffers to MediaRecorder before mediaRecorder.start() has returned
+            if (!recordingStarted) return
             st.getTransformMatrix(texMatrix)
 
             GLES20.glViewport(0, 0, width, height)
@@ -354,7 +363,12 @@ class GlVideoFilterBridge(
             GLES20.glDisableVertexAttribArray(aPositionLoc)
             GLES20.glDisableVertexAttribArray(aTexCoordLoc)
 
-            EGLExt.eglPresentationTimeANDROID(eglDisplay, eglSurface, st.timestamp)
+            // Use strictly monotonic CLOCK_MONOTONIC (System.nanoTime) instead of SurfaceTexture
+            // BOOTTIME timestamp, which causes ~1-hour durations & black frames in MediaRecorder.
+            val nowNs = System.nanoTime()
+            val ptsNs = if (lastPtsNs >= 0L && nowNs <= lastPtsNs) lastPtsNs + 1_000L else nowNs
+            lastPtsNs = ptsNs
+            EGLExt.eglPresentationTimeANDROID(eglDisplay, eglSurface, ptsNs)
             EGL14.eglSwapBuffers(eglDisplay, eglSurface)
         } catch (e: Throwable) {
             Log.e("GlVideoFilterBridge", "onFrameAvailable error", e)
@@ -362,6 +376,7 @@ class GlVideoFilterBridge(
     }
 
     fun release() {
+        recordingStarted = false
         running = false
         val handler = glHandler
         val thread = glThread

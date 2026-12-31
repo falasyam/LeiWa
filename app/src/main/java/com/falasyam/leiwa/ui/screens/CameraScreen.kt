@@ -673,18 +673,31 @@ fun CameraScreen(
                 }
             }
 
-            // 2.39:1 Cinemascope Guide Bars (VIDEO mode)
+            // 2.39:1 Cinemascope Guide Bars (VIDEO mode, adapts to portrait vs landscape rotation)
             if (state.currentMode == CameraMode.VIDEO && (showCinemaScopeGuide || state.settings.videoCinematicEnabled)) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
-                    val targetHeight = size.width / 2.39f
-                    if (targetHeight < size.height) {
-                        val barH = (size.height - targetHeight) / 2f
-                        val barColor = Color.Black.copy(alpha = 0.62f)
-                        drawRect(barColor, Offset(0f, 0f), Size(size.width, barH))
-                        drawRect(barColor, Offset(0f, size.height - barH), Size(size.width, barH))
-                        val lineColor = LeicaAmber.copy(alpha = 0.65f)
-                        drawLine(lineColor, Offset(0f, barH), Offset(size.width, barH), strokeWidth = 1.dp.toPx())
-                        drawLine(lineColor, Offset(0f, size.height - barH), Offset(size.width, size.height - barH), strokeWidth = 1.dp.toPx())
+                    val barColor = Color.Black.copy(alpha = 0.62f)
+                    val lineColor = LeicaAmber.copy(alpha = 0.65f)
+                    val strokeW = 1.dp.toPx()
+                    if (isDeviceLandscape) {
+                        // Phone held sideways in locked-portrait coordinates -> draw vertical bars left/right
+                        val targetWidth = size.height / 2.39f
+                        if (targetWidth < size.width) {
+                            val barW = (size.width - targetWidth) / 2f
+                            drawRect(barColor, Offset(0f, 0f), Size(barW, size.height))
+                            drawRect(barColor, Offset(size.width - barW, 0f), Size(barW, size.height))
+                            drawLine(lineColor, Offset(barW, 0f), Offset(barW, size.height), strokeWidth = strokeW)
+                            drawLine(lineColor, Offset(size.width - barW, 0f), Offset(size.width - barW, size.height), strokeWidth = strokeW)
+                        }
+                    } else {
+                        val targetHeight = size.width / 2.39f
+                        if (targetHeight < size.height) {
+                            val barH = (size.height - targetHeight) / 2f
+                            drawRect(barColor, Offset(0f, 0f), Size(size.width, barH))
+                            drawRect(barColor, Offset(0f, size.height - barH), Size(size.width, barH))
+                            drawLine(lineColor, Offset(0f, barH), Offset(size.width, barH), strokeWidth = strokeW)
+                            drawLine(lineColor, Offset(0f, size.height - barH), Offset(size.width, size.height - barH), strokeWidth = strokeW)
+                        }
                     }
                 }
             }
