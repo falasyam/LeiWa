@@ -38,6 +38,7 @@ import com.falasyam.leiwa.camera.audio.VideoAudioMuxer
 import com.falasyam.leiwa.camera.depth.DepthBokehRenderer
 import com.falasyam.leiwa.camera.depth.DepthEstimator
 import com.falasyam.leiwa.camera.depth.GpuBokehRenderer
+import com.falasyam.leiwa.camera.gl.GlVideoFilterBridge
 import com.falasyam.leiwa.model.*
 import java.io.File
 import java.text.SimpleDateFormat
@@ -76,10 +77,12 @@ class Camera2Manager(
     private var rawImageReader: ImageReader? = null
     private var latestRawResult: TotalCaptureResult? = null
     private var mediaRecorder: MediaRecorder? = null
+    private var glVideoFilterBridge: GlVideoFilterBridge? = null
     private var audioGainRecorder: AudioGainRecorder? = null
     private var pendingVideoTempFile: File? = null
     private var pendingAudioTempFile: File? = null
     private var pendingFinalVideoFile: File? = null
+    private var recordingOrientationDegrees: Int = 90
     private var activeAudioGain: Float = 1.0f
     private var isRecording = false
     private var activeVideoFile: File? = null
@@ -789,6 +792,18 @@ class Camera2Manager(
         videoBitrate: Int = 38_000_000,
         videoSlowShutter: VideoSlowShutter = VideoSlowShutter.AUTO,
         slowMotionEnabled: Boolean = false,
+        activeLook: LeitzLookProfile = LeitzLookProfile.AUTHENTIC,
+        activeLens: LensSimulation = LensSimulation.SUMMICRON_35,
+        lookIntensity: Float = 1.0f,
+        monochromFilter: MonochromOpticalFilter = MonochromOpticalFilter.ORANGE,
+        monochromToning: MonochromToning = MonochromToning.NEUTRAL,
+        blackMistFilter: BlackMistFilter = BlackMistFilter.OFF,
+        customLutUri: String? = null,
+        enableVignette: Boolean = true,
+        enableGrain: Boolean = true,
+        enableToneCurve: Boolean = true,
+        enableHalation: Boolean = false,
+        enableSwirlyBokeh: Boolean = false,
         shutterSoundEnabled: Boolean,
         onStarted: () -> Unit,
         onError: (String) -> Unit
@@ -814,14 +829,18 @@ class Camera2Manager(
             pendingFinalVideoFile = finalVideoFile
             activeVideoFile = finalVideoFile
 
+            val supportedFpsRanges = characteristics
+                ?.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+                ?.toList()
+                ?: emptyList()
+            val maxNormalFps = supportedFpsRanges.maxOfOrNull { it.upper } ?: videoFps
             val targetFps = if (slowMotionEnabled) {
-                val maxRange = characteristics
-                    ?.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
-                    ?.maxOfOrNull { it.upper } ?: videoFps
-                maxRange.coerceAtLeast(videoFps).coerceAtMost(120)
+                // Keep within normal AE range unless constrained high-speed session is used
+                maxNormalFps.coerceAtLeast(videoFps).coerceAtMost(60)
             } else {
-                videoFps
+                videoFps.coerceAtMost(maxNormalFps)
             }
+            recordingOrientationDegrees = getCaptureOrientationDegrees()
 
             mediaRecorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 MediaRecorder(context)
@@ -844,7 +863,7 @@ class Camera2Manager(
                     setAudioSamplingRate(48000)
                     setAudioEncodingBitRate(192000)
                 }
-                setOrientationHint(getCaptureOrientationDegrees())
+                setOrientationHint(recordingOrientationDegrees)
                 prepare()
             }
 
@@ -859,14 +878,42 @@ class Camera2Manager(
                 audioGainRecorder = null
             }
 
+            // Fix #2: Keep TextureView transform synced with video buffer aspect ratio (prevents gepeng/stretched viewfinder)
+            previewSize = Size(videoWidth, videoHeight)
             texture.setDefaultBufferSize(videoWidth, videoHeight)
+            configurePreviewTransform(tv, tv.width, tv.height)
             val previewSurface = Surface(texture)
-            val recorderSurface = mediaRecorder!!.surface
 
-            val supportedFpsRanges = characteristics
-                ?.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
-                ?.toList()
-                ?: emptyList()
+            // Fix #1: Pipe Camera2 frames through EGL14 GLSL filter bridge so Leitz Look / Black Mist / Vignette / Grain
+            // are actually baked into the recorded MP4. Falls back cleanly to raw surface if EGL init fails.
+            val encoderSurface = mediaRecorder!!.surface
+            val bridge = GlVideoFilterBridge(
+                context = context,
+                width = videoWidth,
+                height = videoHeight,
+                encoderSurface = encoderSurface,
+                activeLook = activeLook,
+                activeLens = activeLens,
+                lookIntensity = lookIntensity,
+                monochromFilter = monochromFilter,
+                monochromToning = monochromToning,
+                blackMistFilter = blackMistFilter,
+                customLutUri = customLutUri,
+                enableVignette = enableVignette,
+                enableGrain = enableGrain,
+                enableToneCurve = enableToneCurve,
+                enableHalation = enableHalation,
+                enableSwirlyBokeh = enableSwirlyBokeh
+            )
+            val filteredSurface = bridge.start()
+            val recorderSurface = if (filteredSurface != null) {
+                glVideoFilterBridge = bridge
+                filteredSurface
+            } else {
+                glVideoFilterBridge = null
+                encoderSurface
+            }
+
             val bestFpsRange = supportedFpsRanges.firstOrNull { it.lower == targetFps && it.upper == targetFps }
                 ?: supportedFpsRanges.firstOrNull { it.upper == targetFps }
                 ?: supportedFpsRanges.minByOrNull { kotlin.math.abs(it.upper - targetFps) }
@@ -875,6 +922,17 @@ class Camera2Manager(
                 addTarget(previewSurface)
                 addTarget(recorderSurface)
                 set(CaptureRequest.CONTROL_MODE, CameraMetadata.CONTROL_MODE_AUTO)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    val targetZoom = if (currentLensFacing == CameraLensFacing.BACK_ULTRAWIDE && useLogicalZoomForUltrawide) {
+                        ultrawideZoomRatio
+                    } else {
+                        1.0f
+                    }
+                    val zRange = characteristics?.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)
+                    if (zRange != null) {
+                        set(CaptureRequest.CONTROL_ZOOM_RATIO, targetZoom.coerceIn(zRange.lower, zRange.upper))
+                    }
+                }
                 set(
                     CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
                     if (eisEnabled) CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON
@@ -907,17 +965,30 @@ class Camera2Manager(
                 }
 
                 override fun onConfigureFailed(session: CameraCaptureSession) {
+                    glVideoFilterBridge?.release()
+                    glVideoFilterBridge = null
+                    try { mediaRecorder?.release() } catch (_: Exception) {}
+                    mediaRecorder = null
+                    audioGainRecorder = null
                     mainHandler.post { onError("Gagal memulai sesi rekam ${resolution.label}") }
                 }
             })
         } catch (e: Exception) {
+            glVideoFilterBridge?.release()
+            glVideoFilterBridge = null
+            try { mediaRecorder?.release() } catch (_: Exception) {}
+            mediaRecorder = null
+            audioGainRecorder = null
             onError("Error rekam video: ${e.message}")
         }
     }
 
     fun getLiveAudioLevel(): Float {
         return try {
-            if (isRecording && mediaRecorder != null) {
+            val gainRec = audioGainRecorder
+            if (isRecording && gainRec != null) {
+                gainRec.currentLevel
+            } else if (isRecording && mediaRecorder != null) {
                 (mediaRecorder!!.maxAmplitude / 32767f).coerceIn(0f, 1f)
             } else 0f
         } catch (_: Exception) {
@@ -927,24 +998,28 @@ class Camera2Manager(
 
     fun stopVideoRecording(shutterSoundEnabled: Boolean, onSaved: (String) -> Unit) {
         if (!isRecording) return
+        val tempVid = pendingVideoTempFile
+        val tempAud = pendingAudioTempFile
+        val finalVid = pendingFinalVideoFile ?: activeVideoFile
+        pendingVideoTempFile = null
+        pendingAudioTempFile = null
+        pendingFinalVideoFile = null
+        val muxOrientation = recordingOrientationDegrees
         try {
-            mediaRecorder?.stop()
-            mediaRecorder?.reset()
-            mediaRecorder?.release()
+            glVideoFilterBridge?.release()
+            glVideoFilterBridge = null
+            try {
+                mediaRecorder?.stop()
+            } catch (stopErr: Exception) {
+                Log.w("Camera2Manager", "MediaRecorder stop warning", stopErr)
+            }
+            try { mediaRecorder?.reset() } catch (_: Exception) {}
+            try { mediaRecorder?.release() } catch (_: Exception) {}
             mediaRecorder = null
             audioGainRecorder?.stop()
             audioGainRecorder = null
-            isRecording = false
             if (shutterSoundEnabled) shutterSound.play(MediaActionSound.STOP_VIDEO_RECORDING)
 
-            val tempVid = pendingVideoTempFile
-            val tempAud = pendingAudioTempFile
-            val finalVid = pendingFinalVideoFile ?: activeVideoFile
-            pendingVideoTempFile = null
-            pendingAudioTempFile = null
-            pendingFinalVideoFile = null
-
-            val muxOrientation = getCaptureOrientationDegrees()
             if (finalVid != null) {
                 Thread {
                     val fileToExport = if (tempVid != null && tempAud != null && tempVid.exists() && tempAud.exists()) {
@@ -960,13 +1035,19 @@ class Camera2Manager(
                     } else {
                         finalVid
                     }
-                    val savedName = exportVideoToMediaStore(fileToExport)
-                    mainHandler.post { onSaved("Video tersimpan: $savedName") }
+                    if (fileToExport.exists() && fileToExport.length() > 0L) {
+                        val savedName = exportVideoToMediaStore(fileToExport)
+                        mainHandler.post { onSaved("Video tersimpan: $savedName") }
+                    } else {
+                        mainHandler.post { onSaved("Video terlalu pendek, gagal disimpan") }
+                    }
                 }.start()
             }
-            currentTextureView?.let { createPreviewSession(it) }
         } catch (e: Exception) {
             onSaved("Gagal menyimpan video: ${e.message}")
+        } finally {
+            isRecording = false
+            currentTextureView?.let { createPreviewSession(it) }
         }
     }
 

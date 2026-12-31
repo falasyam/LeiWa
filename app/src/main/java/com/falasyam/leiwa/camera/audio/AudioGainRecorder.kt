@@ -24,11 +24,12 @@ class AudioGainRecorder(
     private val gainFactor: Float,
     private val onLevelChanged: (Float) -> Unit = {}
 ) {
-    private val sampleRate = 44100
-    private val channelConfig = AudioFormat.CHANNEL_IN_MONO
+    private val sampleRate = 48000
     private val audioFormat = AudioFormat.ENCODING_PCM_16BIT
 
     @Volatile private var isRecording = false
+    @Volatile var currentLevel: Float = 0f
+        private set
     private var workerThread: Thread? = null
 
     @SuppressLint("MissingPermission")
@@ -36,7 +37,11 @@ class AudioGainRecorder(
         if (isRecording) return
         isRecording = true
 
-        val minBufSize = AudioRecord.getMinBufferSize(sampleRate, channelConfig, audioFormat)
+        val stereoMin = AudioRecord.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_IN_STEREO, audioFormat)
+        val useStereo = stereoMin > 0
+        val channelConfig = if (useStereo) AudioFormat.CHANNEL_IN_STEREO else AudioFormat.CHANNEL_IN_MONO
+        val channelCount = if (useStereo) 2 else 1
+        val minBufSize = (if (useStereo) stereoMin else AudioRecord.getMinBufferSize(sampleRate, channelConfig, audioFormat))
             .coerceAtLeast(4096)
         val audioSource = if (useExternalMic) {
             MediaRecorder.AudioSource.CAMCORDER
@@ -46,9 +51,9 @@ class AudioGainRecorder(
 
         val recorder = AudioRecord(audioSource, sampleRate, channelConfig, audioFormat, minBufSize * 2)
         val mime = MediaFormat.MIMETYPE_AUDIO_AAC
-        val format = MediaFormat.createAudioFormat(mime, sampleRate, 1).apply {
+        val format = MediaFormat.createAudioFormat(mime, sampleRate, channelCount).apply {
             setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
-            setInteger(MediaFormat.KEY_BIT_RATE, 128_000)
+            setInteger(MediaFormat.KEY_BIT_RATE, 192_000)
             setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, minBufSize * 2)
         }
 
@@ -73,6 +78,7 @@ class AudioGainRecorder(
                     val read = recorder.read(pcmBuffer, 0, pcmBuffer.size)
                     if (read > 0) {
                         val gained = applyPcmGainAndMeasureLevel(pcmBuffer, read, gainFactor)
+                        currentLevel = gained
                         onLevelChanged(gained)
 
                         val inIndex = codec.dequeueInputBuffer(10_000)
@@ -81,7 +87,8 @@ class AudioGainRecorder(
                             inBuf?.clear()
                             inBuf?.put(pcmBuffer, 0, read)
                             codec.queueInputBuffer(inIndex, 0, read, presentationTimeUs, 0)
-                            presentationTimeUs += (read / 2L) * 1_000_000L / sampleRate
+                            val frameBytes = (channelCount * 2L).coerceAtLeast(2L)
+                            presentationTimeUs += (read / frameBytes) * 1_000_000L / sampleRate
                         }
                     }
 

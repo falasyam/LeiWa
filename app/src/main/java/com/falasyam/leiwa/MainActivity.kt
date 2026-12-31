@@ -529,6 +529,18 @@ class MainActivity : ComponentActivity() {
                                         videoFps = uiState.settings.selectedVideoFps,
                                         videoSlowShutter = uiState.settings.videoSlowShutter,
                                         slowMotionEnabled = uiState.settings.slowMotionEnabled,
+                                        activeLook = uiState.activeLook,
+                                        activeLens = uiState.activeLens,
+                                        lookIntensity = uiState.settings.lookIntensity,
+                                        monochromFilter = uiState.settings.monochromFilter,
+                                        monochromToning = uiState.settings.monochromToning,
+                                        blackMistFilter = uiState.settings.blackMistFilter,
+                                        customLutUri = uiState.settings.customLutUri,
+                                        enableVignette = uiState.settings.classicVignette,
+                                        enableGrain = uiState.settings.filmGrainEnabled,
+                                        enableToneCurve = uiState.settings.toneCurveEnabled,
+                                        enableHalation = uiState.settings.vintageHalationEnabled,
+                                        enableSwirlyBokeh = uiState.settings.vintageSwirlyBokehEnabled,
                                         videoBitrate = uiState.supportedVideoProfiles.find {
                                             it.width == uiState.settings.selectedVideoWidth &&
                                             it.height == uiState.settings.selectedVideoHeight &&
