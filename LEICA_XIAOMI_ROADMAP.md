@@ -59,7 +59,7 @@ Daftar fitur khas **Leica × Xiaomi** (12S Ultra / 13 Ultra / 14 Ultra / 15 Ultr
 - **Deskripsi:** Garis panduan rasio **2.39:1 (Cinemascope)** di mode Video + **Rack Focus / Focus Pull** mulus antar 2 titik fokus.
 
 ### 7. Galeri 4-Up Comparison (Before/After)
-- **Status:** `[ ] Belum dikerjakan`
+- **Status:** `[x] Selesai`
 - **Prioritas:** Sedang
 - **Deskripsi:** Tampilan berdampingan 2–4 foto dengan zoom tersinkronisasi untuk membandingkan ketajaman atau pilihan Look.
 

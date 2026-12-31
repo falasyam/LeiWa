@@ -62,6 +62,7 @@ fun GalleryScreen(onBack: () -> Unit, onEditPhoto: (Uri) -> Unit = {}) {
     var selectedFilter by remember { mutableStateOf("Semua") }
     var multiSelectMode by remember { mutableStateOf(false) }
     var selectedUris by remember { mutableStateOf<Set<Uri>>(emptySet()) }
+    var showCompareOverlay by remember { mutableStateOf(false) }
     var sheetStatus by remember { mutableStateOf<String?>(null) }
     val prefs = remember { context.getSharedPreferences("leiwa_curation", Context.MODE_PRIVATE) }
     var ratings by remember {
@@ -144,6 +145,15 @@ fun GalleryScreen(onBack: () -> Unit, onEditPhoto: (Uri) -> Unit = {}) {
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
                     ) {
                         Text("Buat", fontSize = 10.sp, color = LeicaWhite)
+                    }
+                    if (selectedUris.size in 2..4) {
+                        Button(
+                            onClick = { showCompareOverlay = true },
+                            colors = ButtonDefaults.buttonColors(containerColor = LeicaAmber),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
+                        ) {
+                            Text("Bandingkan", fontSize = 10.sp, color = Color.Black)
+                        }
                     }
                 }
                 listOf("Semua", "Favorit", "Foto", "Video", "RAW").forEach { tab ->
@@ -338,6 +348,13 @@ fun GalleryScreen(onBack: () -> Unit, onEditPhoto: (Uri) -> Unit = {}) {
         }
     }
 
+    if (showCompareOverlay && selectedUris.size in 2..4) {
+        ComparisonGridOverlay(
+            uris = selectedUris.toList().take(4),
+            onClose = { showCompareOverlay = false }
+        )
+    }
+
     if (showExifDialog) {
         AlertDialog(
             onDismissRequest = { showExifDialog = false },
@@ -350,6 +367,127 @@ fun GalleryScreen(onBack: () -> Unit, onEditPhoto: (Uri) -> Unit = {}) {
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun ComparisonGridOverlay(
+    uris: List<Uri>,
+    onClose: () -> Unit
+) {
+    val context = LocalContext.current
+    var scale by remember { mutableStateOf(1f) }
+    var offsetX by remember { mutableStateOf(0f) }
+    var offsetY by remember { mutableStateOf(0f) }
+
+    BackHandler { onClose() }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(LeicaSurface)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Perbandingan (${uris.size}) • Zoom ${"%.1f".format(scale)}x",
+                color = LeicaAmber,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Reset",
+                    color = LeicaWhite,
+                    fontSize = 11.sp,
+                    modifier = Modifier
+                        .clickable {
+                            scale = 1f
+                            offsetX = 0f
+                            offsetY = 0f
+                        }
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+                Text(
+                    text = "Tutup",
+                    color = LeicaRed,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .clickable { onClose() }
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+            }
+        }
+        val rows = uris.chunked(2)
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(Unit) {
+                    detectTransformGestures { _, pan, zoom, _ ->
+                        val next = (scale * zoom).coerceIn(1f, 5f)
+                        scale = next
+                        if (next > 1f) {
+                            offsetX += pan.x
+                            offsetY += pan.y
+                        } else {
+                            offsetX = 0f
+                            offsetY = 0f
+                        }
+                    }
+                },
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            rows.forEach { rowUris ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    rowUris.forEachIndexed { idx, uri ->
+                        val bmp by produceState<android.graphics.Bitmap?>(null, uri) {
+                            value = withContext(Dispatchers.IO) {
+                                try {
+                                    context.contentResolver.openInputStream(uri)?.use {
+                                        BitmapFactory.decodeStream(it)
+                                    }
+                                } catch (_: Exception) { null }
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .background(Color(0xFF101010)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            bmp?.let { b ->
+                                Image(
+                                    bitmap = b.asImageBitmap(),
+                                    contentDescription = "Compare ${idx + 1}",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .graphicsLayer(
+                                            scaleX = scale,
+                                            scaleY = scale,
+                                            translationX = offsetX,
+                                            translationY = offsetY
+                                        )
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
