@@ -131,6 +131,7 @@ class MainActivity : ComponentActivity() {
                         applyPortraitBokeh = applyBokeh,
                         portraitAperture = uiState.portraitAperture,
                         isNightMode = isNight,
+                        nightStackMode = s.nightStackMode,
                         classicVignette = s.classicVignette,
                         filmGrainEnabled = s.filmGrainEnabled,
                         customLutUri = s.customLutUri,
@@ -791,6 +792,11 @@ class MainActivity : ComponentActivity() {
                                 settings = updated,
                                 lastCapturedInfo = if (next) "Cinematic Mode: ON (Shallow DoF + Split Tone)" else "Cinematic Mode: OFF"
                             )
+                            coroutineScope.launch { settingsRepo.saveSettings(updated) }
+                        },
+                        onNightStackModeChange = { mode ->
+                            val updated = uiState.settings.copy(nightStackMode = mode)
+                            uiState = uiState.copy(settings = updated, lastCapturedInfo = "Malam: ${mode.label}")
                             coroutineScope.launch { settingsRepo.saveSettings(updated) }
                         },
                         onSaveRecipe = { recipeName ->

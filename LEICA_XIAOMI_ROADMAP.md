@@ -64,7 +64,7 @@ Daftar fitur khas **Leica × Xiaomi** (12S Ultra / 13 Ultra / 14 Ultra / 15 Ultr
 - **Deskripsi:** Tampilan berdampingan 2–4 foto dengan zoom tersinkronisasi untuk membandingkan ketajaman atau pilihan Look.
 
 ### 8. Long-Exposure Stacking (Light Trail / Star Trail)
-- **Status:** `[ ] Belum dikerjakan`
+- **Status:** `[x] Selesai`
 - **Prioritas:** Rendah
 - **Deskripsi:** Pengembangan mode Malam menggunakan *lighten/max blend* dari beberapa frame berurutan untuk jejak lampu kota atau bintang.
 

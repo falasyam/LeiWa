@@ -1094,6 +1094,7 @@ class Camera2Manager(
         applyPortraitBokeh: Boolean,
         portraitAperture: Float,
         isNightMode: Boolean,
+        nightStackMode: NightStackMode = NightStackMode.MFNR,
         classicVignette: Boolean,
         filmGrainEnabled: Boolean,
         customLutUri: String? = null,
@@ -1139,7 +1140,7 @@ class Camera2Manager(
 
         val location = if (geotaggingEnabled) getLastKnownLocation() else null
         val sharedTimestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-        val nightStackFrames = if (isNightMode && !bracketingEnabled) 3 else 1
+        val nightStackFrames = if (isNightMode && !bracketingEnabled) nightStackMode.frames else 1
         val nightBuffers = if (nightStackFrames > 1) mutableListOf<ByteArray>() else null
 
         jpegReader.setOnImageAvailableListener({ reader ->
@@ -1154,7 +1155,11 @@ class Camera2Manager(
             if (nightBuffers != null) {
                 nightBuffers.add(bytes)
                 if (nightBuffers.size < nightStackFrames) return@setOnImageAvailableListener
-                stackedOverride = averageNightFrames(nightBuffers)
+                stackedOverride = if (nightStackMode == NightStackMode.MFNR) {
+                    averageNightFrames(nightBuffers)
+                } else {
+                    lightenNightFrames(nightBuffers)
+                }
                 finalBytes = nightBuffers.first()
             } else {
                 stackedOverride = null
@@ -1219,7 +1224,7 @@ class Camera2Manager(
 
         val requests = mutableListOf<CaptureRequest>()
         val evSteps = when {
-            isNightMode && !bracketingEnabled -> listOf(0, 0, 0)
+            isNightMode && !bracketingEnabled -> List(nightStackMode.frames) { 0 }
             bracketingEnabled && !isManual -> listOf(-2, 0, 2)
             else -> listOf(0)
         }
@@ -1383,6 +1388,43 @@ class Camera2Manager(
             out.setPixels(rowBuf, 0, w, 0, y, w, 1)
         }
         bitmaps.first().recycle()
+        return out
+    }
+
+    /**
+     * Memory-safe Lighten / Max blend stacker for Light Trail & Star Trail photography.
+     * Keeps the brightest value at every pixel across all captured frames so moving car
+     * headlights and stars carve crisp luminous trails on a dark sky.
+     */
+    private fun lightenNightFrames(frames: List<ByteArray>): Bitmap? {
+        if (frames.isEmpty()) return null
+        val first = try { ColorGrading.decodeWithCorrectOrientation(frames.first()) } catch (_: Exception) { return null }
+        val w = first.width
+        val h = first.height
+        val out = first.copy(Bitmap.Config.ARGB_8888, true)
+        first.recycle()
+
+        val outRow = IntArray(w)
+        val srcRow = IntArray(w)
+        for (idx in 1 until frames.size) {
+            val bmp = try { ColorGrading.decodeWithCorrectOrientation(frames[idx]) } catch (_: Exception) { continue }
+            val src = if (bmp.width == w && bmp.height == h) bmp else Bitmap.createScaledBitmap(bmp, w, h, true)
+            for (y in 0 until h) {
+                out.getPixels(outRow, 0, w, 0, y, w, 1)
+                src.getPixels(srcRow, 0, w, 0, y, w, 1)
+                for (x in 0 until w) {
+                    val a = outRow[x]
+                    val b = srcRow[x]
+                    val r = maxOf((a shr 16) and 0xFF, (b shr 16) and 0xFF)
+                    val g = maxOf((a shr 8) and 0xFF, (b shr 8) and 0xFF)
+                    val bl = maxOf(a and 0xFF, b and 0xFF)
+                    outRow[x] = Color.rgb(r, g, bl)
+                }
+                out.setPixels(outRow, 0, w, 0, y, w, 1)
+            }
+            if (src !== bmp) src.recycle()
+            bmp.recycle()
+        }
         return out
     }
 

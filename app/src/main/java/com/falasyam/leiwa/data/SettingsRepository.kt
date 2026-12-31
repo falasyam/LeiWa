@@ -72,6 +72,7 @@ class SettingsRepository(private val context: Context) {
         val WATERMARK_FONT_STYLE = stringPreferencesKey("watermark_font_style")
         val SLOW_MOTION_ENABLED = booleanPreferencesKey("slow_motion_enabled")
         val INTERVAL_TIMER = stringPreferencesKey("interval_timer")
+        val NIGHT_STACK_MODE = stringPreferencesKey("night_stack_mode")
         val CUSTOM_RECIPES = stringPreferencesKey("custom_recipes_serialized")
     }
 
@@ -137,7 +138,8 @@ class SettingsRepository(private val context: Context) {
             watermarkPosition = prefs[Keys.WATERMARK_POSITION]?.let { n -> WatermarkPosition.entries.find { it.name == n } } ?: WatermarkPosition.BOTTOM,
             watermarkFontStyle = prefs[Keys.WATERMARK_FONT_STYLE]?.let { n -> WatermarkFontStyle.entries.find { it.name == n } } ?: WatermarkFontStyle.CLASSIC_SERIF,
             slowMotionEnabled = prefs[Keys.SLOW_MOTION_ENABLED] ?: false,
-            intervalTimer = prefs[Keys.INTERVAL_TIMER]?.let { n -> IntervalTimerOption.entries.find { it.name == n } } ?: IntervalTimerOption.OFF
+            intervalTimer = prefs[Keys.INTERVAL_TIMER]?.let { n -> IntervalTimerOption.entries.find { it.name == n } } ?: IntervalTimerOption.OFF,
+            nightStackMode = prefs[Keys.NIGHT_STACK_MODE]?.let { n -> NightStackMode.entries.find { it.name == n } } ?: NightStackMode.MFNR
         )
     }
 
@@ -330,6 +332,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.WATERMARK_FONT_STYLE] = s.watermarkFontStyle.name
             prefs[Keys.SLOW_MOTION_ENABLED] = s.slowMotionEnabled
             prefs[Keys.INTERVAL_TIMER] = s.intervalTimer.name
+            prefs[Keys.NIGHT_STACK_MODE] = s.nightStackMode.name
         }
     }
 }

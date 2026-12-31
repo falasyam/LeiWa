@@ -167,6 +167,12 @@ enum class IntervalTimerOption(val seconds: Int, val label: String) {
     SEC_10(10, "10s")
 }
 
+enum class NightStackMode(val label: String, val frames: Int) {
+    MFNR("MFNR 3F", 3),
+    LIGHT_TRAIL("Light Trail 6F", 6),
+    STAR_TRAIL("Star Trail 8F", 8)
+}
+
 enum class SelfTimerOption(val seconds: Int, val label: String) {
     OFF(0, "Off"),
     SEC_3(3, "3s"),
@@ -228,6 +234,7 @@ data class CameraSettings(
     val autoStraightenEnabled: Boolean = false,
     val perspectiveControlEnabled: Boolean = false,
     val intervalTimer: IntervalTimerOption = IntervalTimerOption.OFF,
+    val nightStackMode: NightStackMode = NightStackMode.MFNR,
     val framelinesEnabled: Boolean = true,
     val horizonLevelEnabled: Boolean = true,
     val focusPeakingEnabled: Boolean = false,

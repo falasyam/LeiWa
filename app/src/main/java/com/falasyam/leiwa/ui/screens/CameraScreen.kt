@@ -117,7 +117,8 @@ fun CameraScreen(
     onBokehSignatureChange: (LeicaBokehSignature) -> Unit = {},
     onVideoSlowShutterChanged: (VideoSlowShutter) -> Unit = {},
     onToggleVideoCinematic: () -> Unit = {},
-    onPhotoStyleChanged: (Float, Float, Float) -> Unit = { _, _, _ -> }
+    onPhotoStyleChanged: (Float, Float, Float) -> Unit = { _, _, _ -> },
+    onNightStackModeChange: (NightStackMode) -> Unit = {}
 ) {
     val haptics = LocalHapticFeedback.current
     val context = LocalContext.current
@@ -1376,15 +1377,48 @@ fun CameraScreen(
                     onStitch = onPanoramaStitch,
                     onReset = onPanoramaReset
                 )
-                CameraMode.MALAM -> Text(
-                    "Mode Malam: Shutter 1/4s + High-Quality NR (Gunakan tripod / tahan stabil)",
-                    color = LeicaAmber,
-                    fontSize = 11.sp,
+                CameraMode.MALAM -> Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(LeicaSurface, RoundedCornerShape(8.dp))
-                        .padding(10.dp)
-                )
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        "Mode Malam • Gunakan tripod / tahan stabil",
+                        color = LeicaAmber,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        NightStackMode.entries.forEach { m ->
+                            val selected = state.settings.nightStackMode == m
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(if (selected) LeicaAmber else LeicaSurfaceVariant)
+                                    .border(1.dp, if (selected) LeicaAmber else LeicaBorder, RoundedCornerShape(6.dp))
+                                    .clickable {
+                                        if (state.settings.hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onNightStackModeChange(m)
+                                    }
+                                    .padding(vertical = 6.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = m.label,
+                                    color = if (selected) Color.Black else LeicaWhite,
+                                    fontSize = 10.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             Spacer(Modifier.height(10.dp))
