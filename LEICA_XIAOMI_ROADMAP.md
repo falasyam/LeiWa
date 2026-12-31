@@ -49,7 +49,7 @@ Daftar fitur khas **Leica × Xiaomi** (12S Ultra / 13 Ultra / 14 Ultra / 15 Ultr
 - **Deskripsi:** Saat tap-to-focus, tampilkan slider EV vertikal (ikon matahari) di samping kotak fokus untuk koreksi eksposur cepat + indikator saran *Auto Night* saat cahaya rendah.
 
 ### 5. Custom Watermark Lengkap (GPS / Lokasi, Tanggal, Re-export)
-- **Status:** `[ ] Belum dikerjakan`
+- **Status:** `[x] Selesai`
 - **Prioritas:** Sedang
 - **Deskripsi:** Opsi toggle tanggal/jam, koordinat GPS / nama lokasi, badge teks custom di bingkai watermark, serta kemampuan menerapkan/mengubah watermark dari Galeri tanpa merusak file asli.
 

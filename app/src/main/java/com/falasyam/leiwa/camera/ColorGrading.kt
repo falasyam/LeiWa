@@ -811,10 +811,14 @@ object ColorGrading {
         signature: String,
         frameColor: WatermarkFrameColor = WatermarkFrameColor.WHITE,
         position: WatermarkPosition = WatermarkPosition.BOTTOM,
-        fontStyle: WatermarkFontStyle = WatermarkFontStyle.CLASSIC_SERIF
+        fontStyle: WatermarkFontStyle = WatermarkFontStyle.CLASSIC_SERIF,
+        extraDate: String? = null,
+        extraGps: String? = null,
+        badgeText: String? = null
     ): Bitmap {
         val shortSide = minOf(source.width, source.height).toFloat()
-        val barH = (shortSide * 0.085f).toInt().coerceIn(72, 220)
+        val hasExtraRow = !extraDate.isNullOrBlank() || !extraGps.isNullOrBlank()
+        val barH = (shortSide * (if (hasExtraRow) 0.115f else 0.085f)).toInt().coerceIn(76, 260)
         val out = Bitmap.createBitmap(source.width, source.height + barH, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
         val bg = when (frameColor) {
@@ -823,6 +827,7 @@ object ColorGrading {
             WatermarkFrameColor.CREAM_ANALOG -> Color.rgb(245, 239, 224)
         }
         val fg = if (frameColor == WatermarkFrameColor.BLACK) Color.WHITE else Color.rgb(24, 24, 24)
+        val subFg = if (frameColor == WatermarkFrameColor.BLACK) Color.rgb(165, 165, 165) else Color.rgb(110, 110, 110)
         canvas.drawColor(bg)
         val imgY = if (position == WatermarkPosition.TOP) barH.toFloat() else 0f
         canvas.drawBitmap(source, 0f, imgY, null)
@@ -834,8 +839,9 @@ object ColorGrading {
         }
         val padX = source.width * 0.04f
         val gap = source.width * 0.04f
+        val cleanBadge = badgeText?.trim().orEmpty()
         val meta = "$lensLabel  •  $lookLabel"
-        val baseSize = (barH * 0.25f).coerceIn(14f, source.width * 0.032f)
+        val baseSize = (barH * (if (hasExtraRow) 0.20f else 0.25f)).coerceIn(14f, source.width * 0.032f)
         val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = fg
             textSize = baseSize
@@ -847,11 +853,45 @@ object ColorGrading {
             textPaint.textSize = (baseSize * (usableW / combinedW)).coerceAtLeast(12f)
         }
         val fm = textPaint.fontMetrics
-        val barCenterY = if (position == WatermarkPosition.TOP) barH / 2f else source.height + barH / 2f
+        val barTop = if (position == WatermarkPosition.TOP) 0f else source.height.toFloat()
+        val barCenterY = if (hasExtraRow) barTop + barH * 0.38f else barTop + barH / 2f
         val baselineY = barCenterY - (fm.ascent + fm.descent) / 2f
-        canvas.drawText(signature, padX, baselineY, textPaint)
+
+        var leftX = padX
+        if (cleanBadge.isNotEmpty()) {
+            val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(227, 6, 19)
+                style = Paint.Style.FILL
+            }
+            val badgeTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                textSize = (textPaint.textSize * 0.68f).coerceAtLeast(10f)
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            }
+            val bw = badgeTextPaint.measureText(cleanBadge) + badgeTextPaint.textSize * 1.1f
+            val bh = badgeTextPaint.textSize * 1.55f
+            val bTop = barCenterY - bh / 2f
+            canvas.drawRoundRect(RectF(leftX, bTop, leftX + bw, bTop + bh), bh * 0.28f, bh * 0.28f, badgePaint)
+            val bfm = badgeTextPaint.fontMetrics
+            val bBaseline = barCenterY - (bfm.ascent + bfm.descent) / 2f
+            canvas.drawText(cleanBadge, leftX + badgeTextPaint.textSize * 0.55f, bBaseline, badgeTextPaint)
+            leftX += bw + textPaint.textSize * 0.45f
+        }
+        canvas.drawText(signature, leftX, baselineY, textPaint)
         val metaW = textPaint.measureText(meta)
         canvas.drawText(meta, source.width - metaW - padX, baselineY, textPaint)
+
+        if (hasExtraRow) {
+            val subText = listOfNotNull(extraDate?.takeIf { it.isNotBlank() }, extraGps?.takeIf { it.isNotBlank() }).joinToString("  •  ")
+            val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = subFg
+                textSize = (textPaint.textSize * 0.66f).coerceAtLeast(10f)
+                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
+            }
+            val sfm = subPaint.fontMetrics
+            val subBaseline = barTop + barH * 0.74f - (sfm.ascent + sfm.descent) / 2f
+            canvas.drawText(subText, padX, subBaseline, subPaint)
+        }
         return out
     }
 

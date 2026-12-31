@@ -59,6 +59,7 @@ fun SettingsScreen(
         }
     }
     var signatureDraft by remember(settings.watermarkSignature) { mutableStateOf(settings.watermarkSignature) }
+    var badgeDraft by remember(settings.watermarkBadgeText) { mutableStateOf(settings.watermarkBadgeText) }
     var cleanupMsg by remember { mutableStateOf<String?>(null) }
 
     val videoProfiles = remember(supportedVideoProfiles) {
@@ -237,6 +238,32 @@ fun SettingsScreen(
                             ),
                             modifier = Modifier.fillMaxWidth()
                         )
+                        OutlinedTextField(
+                            value = badgeDraft,
+                            onValueChange = {
+                                badgeDraft = it.take(12)
+                                onUpdateSettings(settings.copy(watermarkBadgeText = badgeDraft))
+                            },
+                            label = { Text("Badge Teks Custom (opsional, mis. M11)", fontSize = 12.sp) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = LeicaRed,
+                                unfocusedBorderColor = LeicaBorder,
+                                focusedLabelColor = LeicaRed,
+                                unfocusedLabelColor = LeicaGray,
+                                focusedTextColor = LeicaWhite,
+                                unfocusedTextColor = LeicaWhite,
+                                cursorColor = LeicaRed
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        ToggleRow("Tampilkan Tanggal & Jam", "Cetak timestamp di baris watermark", settings.watermarkShowDate) {
+                            onUpdateSettings(settings.copy(watermarkShowDate = it))
+                        }
+                        ToggleRow("Tampilkan Koordinat GPS", "Cetak lat/lon bila Geotagging aktif", settings.watermarkShowGps) {
+                            onUpdateSettings(settings.copy(watermarkShowGps = it))
+                        }
                     }
                 }
             }

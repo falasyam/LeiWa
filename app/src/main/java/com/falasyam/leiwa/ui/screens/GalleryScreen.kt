@@ -273,6 +273,45 @@ fun GalleryScreen(onBack: () -> Unit, onEditPhoto: (Uri) -> Unit = {}) {
                                     IconButton(onClick = { onEditPhoto(currentItem.uri) }) {
                                         Icon(Icons.Default.Edit, contentDescription = "Quick Darkroom", tint = LeicaAmber)
                                     }
+                                    IconButton(onClick = {
+                                        scope.launch(Dispatchers.IO) {
+                                            try {
+                                                val src = context.contentResolver.openInputStream(currentItem.uri)?.use {
+                                                    android.graphics.BitmapFactory.decodeStream(it)
+                                                } ?: return@launch
+                                                val dateStr = java.text.SimpleDateFormat("yyyy.MM.dd HH:mm", java.util.Locale.US).format(java.util.Date())
+                                                val framed = com.falasyam.leiwa.camera.ColorGrading.addCustomLeicaWatermark(
+                                                    source = src,
+                                                    lensLabel = "LeiWa",
+                                                    lookLabel = "Re-export",
+                                                    signature = "Shot on LeiWa",
+                                                    extraDate = dateStr
+                                                )
+                                                val name = "LEICA_WM_${System.currentTimeMillis()}.jpg"
+                                                val vals = android.content.ContentValues().apply {
+                                                    put(MediaStore.Images.Media.DISPLAY_NAME, name)
+                                                    put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                                                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                                                        put(MediaStore.Images.Media.RELATIVE_PATH, "${android.os.Environment.DIRECTORY_DCIM}/LeicaCam")
+                                                    }
+                                                }
+                                                val outUri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, vals)
+                                                if (outUri != null) {
+                                                    context.contentResolver.openOutputStream(outUri)?.use { out ->
+                                                        framed.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, out)
+                                                    }
+                                                }
+                                                framed.recycle()
+                                                if (src != framed) src.recycle()
+                                                withContext(Dispatchers.Main) {
+                                                    sheetStatus = "Salinan watermark tersimpan: $name"
+                                                    refreshGallery()
+                                                }
+                                            } catch (_: Exception) {}
+                                        }
+                                    }) {
+                                        Icon(Icons.Default.CropOriginal, contentDescription = "Re-export Watermark", tint = LeicaWhite)
+                                    }
                                 }
                                 IconButton(onClick = { shareMedia(context, currentItem) }) {
                                     Icon(Icons.Default.Share, contentDescription = "Bagikan", tint = LeicaWhite)

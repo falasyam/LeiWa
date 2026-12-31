@@ -41,6 +41,9 @@ class SettingsRepository(private val context: Context) {
         val EXTERNAL_MIC = booleanPreferencesKey("external_mic")
         val WATERMARK_STYLE = stringPreferencesKey("watermark_style")
         val WATERMARK_SIGNATURE = stringPreferencesKey("watermark_signature")
+        val WATERMARK_BADGE_TEXT = stringPreferencesKey("watermark_badge_text")
+        val WATERMARK_SHOW_DATE = booleanPreferencesKey("watermark_show_date")
+        val WATERMARK_SHOW_GPS = booleanPreferencesKey("watermark_show_gps")
         val CUSTOM_LUT_URI = stringPreferencesKey("custom_lut_uri")
         val VOLUME_SHUTTER = booleanPreferencesKey("volume_shutter")
         val RGB_HISTOGRAM = booleanPreferencesKey("rgb_histogram")
@@ -104,6 +107,9 @@ class SettingsRepository(private val context: Context) {
             useExternalMic = prefs[Keys.EXTERNAL_MIC] ?: false,
             watermarkStyle = prefs[Keys.WATERMARK_STYLE]?.let { name -> WatermarkStyle.entries.find { it.name == name } } ?: WatermarkStyle.WHITE_BAR,
             watermarkSignature = prefs[Keys.WATERMARK_SIGNATURE] ?: "Shot on LeiWa",
+            watermarkBadgeText = prefs[Keys.WATERMARK_BADGE_TEXT] ?: "",
+            watermarkShowDate = prefs[Keys.WATERMARK_SHOW_DATE] ?: false,
+            watermarkShowGps = prefs[Keys.WATERMARK_SHOW_GPS] ?: false,
             customLutUri = prefs[Keys.CUSTOM_LUT_URI],
             volumeShutterEnabled = prefs[Keys.VOLUME_SHUTTER] ?: true,
             rgbHistogramEnabled = prefs[Keys.RGB_HISTOGRAM] ?: true,
@@ -293,6 +299,9 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.EXTERNAL_MIC] = s.useExternalMic
             prefs[Keys.WATERMARK_STYLE] = s.watermarkStyle.name
             prefs[Keys.WATERMARK_SIGNATURE] = s.watermarkSignature
+            prefs[Keys.WATERMARK_BADGE_TEXT] = s.watermarkBadgeText
+            prefs[Keys.WATERMARK_SHOW_DATE] = s.watermarkShowDate
+            prefs[Keys.WATERMARK_SHOW_GPS] = s.watermarkShowGps
             if (s.customLutUri != null) prefs[Keys.CUSTOM_LUT_URI] = s.customLutUri else prefs.remove(Keys.CUSTOM_LUT_URI)
             prefs[Keys.VOLUME_SHUTTER] = s.volumeShutterEnabled
             prefs[Keys.RGB_HISTOGRAM] = s.rgbHistogramEnabled

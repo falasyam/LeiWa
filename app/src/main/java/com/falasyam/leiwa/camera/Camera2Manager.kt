@@ -1106,6 +1106,9 @@ class Camera2Manager(
         watermarkFrameColor: WatermarkFrameColor = WatermarkFrameColor.WHITE,
         watermarkPosition: WatermarkPosition = WatermarkPosition.BOTTOM,
         watermarkFontStyle: WatermarkFontStyle = WatermarkFontStyle.CLASSIC_SERIF,
+        watermarkBadgeText: String = "",
+        watermarkShowDate: Boolean = false,
+        watermarkShowGps: Boolean = false,
         toneCurveEnabled: Boolean = true,
         vintageHalationEnabled: Boolean = false,
         vintageSwirlyBokehEnabled: Boolean = false,
@@ -1179,6 +1182,9 @@ class Camera2Manager(
                 watermarkFrameColor = watermarkFrameColor,
                 watermarkPosition = watermarkPosition,
                 watermarkFontStyle = watermarkFontStyle,
+                watermarkBadgeText = watermarkBadgeText,
+                watermarkShowDate = watermarkShowDate,
+                watermarkShowGps = watermarkShowGps,
                 toneCurveEnabled = toneCurveEnabled,
                 vintageHalationEnabled = vintageHalationEnabled,
                 vintageSwirlyBokehEnabled = vintageSwirlyBokehEnabled,
@@ -1401,6 +1407,9 @@ class Camera2Manager(
         watermarkFrameColor: WatermarkFrameColor = WatermarkFrameColor.WHITE,
         watermarkPosition: WatermarkPosition = WatermarkPosition.BOTTOM,
         watermarkFontStyle: WatermarkFontStyle = WatermarkFontStyle.CLASSIC_SERIF,
+        watermarkBadgeText: String = "",
+        watermarkShowDate: Boolean = false,
+        watermarkShowGps: Boolean = false,
         toneCurveEnabled: Boolean = true,
         vintageHalationEnabled: Boolean = false,
         vintageSwirlyBokehEnabled: Boolean = false,
@@ -1463,10 +1472,21 @@ class Camera2Manager(
         )
 
         val applyWatermark: (Bitmap, Float) -> Bitmap = { bmp, ap ->
-            if (watermarkFrameColor != WatermarkFrameColor.WHITE || watermarkPosition != WatermarkPosition.BOTTOM || watermarkFontStyle != WatermarkFontStyle.CLASSIC_SERIF) {
+            val useCustom = watermarkFrameColor != WatermarkFrameColor.WHITE ||
+                watermarkPosition != WatermarkPosition.BOTTOM ||
+                watermarkFontStyle != WatermarkFontStyle.CLASSIC_SERIF ||
+                watermarkShowDate || watermarkShowGps || watermarkBadgeText.isNotBlank()
+            if (useCustom) {
+                val extraDate = if (watermarkShowDate) {
+                    SimpleDateFormat("yyyy.MM.dd HH:mm", Locale.US).format(Date())
+                } else null
+                val extraGps = if (watermarkShowGps && location != null) {
+                    "${"%.4f".format(Locale.US, location.latitude)}, ${"%.4f".format(Locale.US, location.longitude)}"
+                } else null
                 ColorGrading.addCustomLeicaWatermark(
                     bmp, lens.label, look.displayName, watermarkSignature,
-                    watermarkFrameColor, watermarkPosition, watermarkFontStyle
+                    watermarkFrameColor, watermarkPosition, watermarkFontStyle,
+                    extraDate = extraDate, extraGps = extraGps, badgeText = watermarkBadgeText
                 )
             } else {
                 ColorGrading.addLeicaWatermark(bmp, lens.label, ap, shutterDenominator, iso, look.displayName, watermarkStyle, watermarkSignature)
