@@ -1115,6 +1115,9 @@ class Camera2Manager(
         blackMistFilter: BlackMistFilter = BlackMistFilter.OFF,
         leicaBokehSignature: LeicaBokehSignature = LeicaBokehSignature.PORTRAIT_75MM,
         lookIntensity: Float = 1.0f,
+        styleTone: Float = 0f,
+        styleTonality: Float = 0f,
+        styleTexture: Float = 0f,
         autoStraightenEnabled: Boolean = false,
         perspectiveControlEnabled: Boolean = false,
         horizonAngleDegrees: Float = 0f,
@@ -1184,6 +1187,9 @@ class Camera2Manager(
                 blackMistFilter = blackMistFilter,
                 leicaBokehSignature = leicaBokehSignature,
                 lookIntensity = lookIntensity,
+                styleTone = styleTone,
+                styleTonality = styleTonality,
+                styleTexture = styleTexture,
                 autoStraightenEnabled = autoStraightenEnabled,
                 perspectiveControlEnabled = perspectiveControlEnabled,
                 horizonAngleDegrees = horizonAngleDegrees,
@@ -1403,6 +1409,9 @@ class Camera2Manager(
         blackMistFilter: BlackMistFilter = BlackMistFilter.OFF,
         leicaBokehSignature: LeicaBokehSignature = LeicaBokehSignature.PORTRAIT_75MM,
         lookIntensity: Float = 1.0f,
+        styleTone: Float = 0f,
+        styleTonality: Float = 0f,
+        styleTexture: Float = 0f,
         autoStraightenEnabled: Boolean = false,
         perspectiveControlEnabled: Boolean = false,
         horizonAngleDegrees: Float = 0f,
@@ -1447,7 +1456,10 @@ class Camera2Manager(
             aperture = effectiveAperture,
             blackMistFilter = blackMistFilter,
             monochromToning = monochromToning,
-            lens = lens
+            lens = lens,
+            styleTone = styleTone,
+            styleTonality = styleTonality,
+            styleTexture = styleTexture
         )
 
         val applyWatermark: (Bitmap, Float) -> Bitmap = { bmp, ap ->
@@ -1495,6 +1507,9 @@ class Camera2Manager(
                 append(" | MonoFilter=${monochromFilter.label} | Toning=${monochromToning.label}")
             }
             if (applyBokeh) append(" | Bokeh=${leicaBokehSignature.label} f/${"%.1f".format(Locale.US, aperture)}")
+            if (styleTone != 0f || styleTonality != 0f || styleTexture != 0f) {
+                append(" | Style(T:${(styleTone * 100).toInt()},Tn:${(styleTonality * 100).toInt()},Tx:${(styleTexture * 100).toInt()})")
+            }
             if (perspectiveControlEnabled) append(" | PerspectiveCtrl=ON")
         }
         val exifMeta = PhotoExifMetadata(

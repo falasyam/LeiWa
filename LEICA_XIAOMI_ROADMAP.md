@@ -30,7 +30,7 @@ Daftar fitur khas **Leica × Xiaomi** (12S Ultra / 13 Ultra / 14 Ultra / 15 Ultr
 - **Deskripsi:** Mode *point-and-shoot* instan dengan preset jarak fokus terkunci (*hyperfocal*: `0.6m`, `1.2m`, `2m`, `5m`, `∞`), pilihan focal length cepat (`23 / 28 / 35 / 50 / 75mm`), dan shutter tanpa jeda AF.
 
 ### 2. Leica Photographic Styles (Tone / Tonality / Texture)
-- **Status:** `[ ] Belum dikerjakan`
+- **Status:** `[x] Selesai`
 - **Prioritas:** Tinggi
 - **Deskripsi:** 3 slider *custom tuning* di atas Look aktif:
   - **Tone** (kurva kecerahan / kontras)

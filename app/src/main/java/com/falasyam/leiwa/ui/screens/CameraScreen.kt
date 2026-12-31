@@ -116,7 +116,8 @@ fun CameraScreen(
     onBlackMistFilterChange: (BlackMistFilter) -> Unit = {},
     onBokehSignatureChange: (LeicaBokehSignature) -> Unit = {},
     onVideoSlowShutterChanged: (VideoSlowShutter) -> Unit = {},
-    onToggleVideoCinematic: () -> Unit = {}
+    onToggleVideoCinematic: () -> Unit = {},
+    onPhotoStyleChanged: (Float, Float, Float) -> Unit = { _, _, _ -> }
 ) {
     val haptics = LocalHapticFeedback.current
     val context = LocalContext.current
@@ -398,6 +399,22 @@ fun CameraScreen(
                             state.settings.monochromFilter,
                             state.settings.monochromToning
                         )
+                        if (state.settings.styleTone != 0f || state.settings.styleTonality != 0f || state.settings.styleTexture != 0f) {
+                            val toneOff = state.settings.styleTone.coerceIn(-1f, 1f) * 26f
+                            val warm = state.settings.styleTonality.coerceIn(-1f, 1f)
+                            val texC = 1f + state.settings.styleTexture.coerceIn(-1f, 1f) * 0.18f
+                            val texOff = (-0.5f * texC + 0.5f) * 255f
+                            cm.postConcat(
+                                android.graphics.ColorMatrix(
+                                    floatArrayOf(
+                                        texC * (1f + warm * 0.08f), 0f, 0f, 0f, texOff + toneOff,
+                                        0f, texC, 0f, 0f, texOff + toneOff,
+                                        0f, 0f, texC * (1f - warm * 0.08f), 0f, texOff + toneOff,
+                                        0f, 0f, 0f, 1f, 0f
+                                    )
+                                )
+                            )
+                        }
                         if (state.settings.viewfinderToneCurveEnabled) {
                             val c = 1.08f
                             val t = (-0.5f * c + 0.5f) * 255f
@@ -1289,7 +1306,8 @@ fun CameraScreen(
                         renameDraft = recipe.name
                         managingRecipe = recipe
                     },
-                    onLookIntensityChange = onLookIntensityChange
+                    onLookIntensityChange = onLookIntensityChange,
+                    onPhotoStyleChanged = onPhotoStyleChanged
                 )
                 CameraMode.FOTO -> QuickLookStrip(
                     state, onLookSelected, onApplyRecipe, onSaveRecipe,
@@ -1297,7 +1315,8 @@ fun CameraScreen(
                         renameDraft = recipe.name
                         managingRecipe = recipe
                     },
-                    onLookIntensityChange = onLookIntensityChange
+                    onLookIntensityChange = onLookIntensityChange,
+                    onPhotoStyleChanged = onPhotoStyleChanged
                 )
                 CameraMode.FASTSHOT -> FastshotControlsStrip(
                     state = state,
@@ -1741,9 +1760,11 @@ private fun QuickLookStrip(
     onApplyRecipe: (CameraRecipe) -> Unit = {},
     onSaveRecipe: (String) -> Unit = {},
     onManageRecipe: (CameraRecipe) -> Unit = {},
-    onLookIntensityChange: (Float) -> Unit = {}
+    onLookIntensityChange: (Float) -> Unit = {},
+    onPhotoStyleChanged: (Float, Float, Float) -> Unit = { _, _, _ -> }
 ) {
     var showSaveDialog by remember { mutableStateOf(false) }
+    var showStyleSliders by remember { mutableStateOf(false) }
     var recipeName by remember { mutableStateOf("") }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
     Row(
@@ -1811,6 +1832,51 @@ private fun QuickLookStrip(
             modifier = Modifier.weight(1f).height(22.dp),
             colors = SliderDefaults.colors(thumbColor = LeicaAmber, activeTrackColor = LeicaAmber)
         )
+        val hasStyle = state.settings.styleTone != 0f || state.settings.styleTonality != 0f || state.settings.styleTexture != 0f
+        Text(
+            text = "Style",
+            color = if (showStyleSliders || hasStyle) Color.Black else LeicaWhite,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier
+                .clip(RoundedCornerShape(4.dp))
+                .background(if (showStyleSliders || hasStyle) LeicaAmber else LeicaSurfaceVariant)
+                .border(1.dp, if (showStyleSliders || hasStyle) LeicaAmber else LeicaBorder, RoundedCornerShape(4.dp))
+                .clickable { showStyleSliders = !showStyleSliders }
+                .padding(horizontal = 7.dp, vertical = 3.dp)
+        )
+    }
+    if (showStyleSliders) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(LeicaSurface, RoundedCornerShape(8.dp))
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("LEICA PHOTOGRAPHIC STYLES", color = LeicaAmber, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    "Reset",
+                    color = LeicaGray,
+                    fontSize = 9.sp,
+                    modifier = Modifier.clickable { onPhotoStyleChanged(0f, 0f, 0f) }
+                )
+            }
+            StyleMiniSlider("Tone", state.settings.styleTone) {
+                onPhotoStyleChanged(it, state.settings.styleTonality, state.settings.styleTexture)
+            }
+            StyleMiniSlider("Tonality", state.settings.styleTonality) {
+                onPhotoStyleChanged(state.settings.styleTone, it, state.settings.styleTexture)
+            }
+            StyleMiniSlider("Texture", state.settings.styleTexture) {
+                onPhotoStyleChanged(state.settings.styleTone, state.settings.styleTonality, it)
+            }
+        }
     }
     }
     if (showSaveDialog) {
@@ -2038,6 +2104,45 @@ private fun VideoControlsStrip(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun StyleMiniSlider(
+    label: String,
+    value: Float,
+    onChange: (Float) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = label,
+            color = LeicaWhite,
+            fontSize = 10.sp,
+            modifier = Modifier.width(52.dp)
+        )
+        Slider(
+            value = value,
+            onValueChange = onChange,
+            valueRange = -1f..1f,
+            colors = SliderDefaults.colors(
+                thumbColor = LeicaAmber,
+                activeTrackColor = LeicaAmber,
+                inactiveTrackColor = LeicaBorder
+            ),
+            modifier = Modifier.weight(1f).height(20.dp)
+        )
+        val pct = (value * 100).toInt()
+        Text(
+            text = if (pct > 0) "+$pct" else "$pct",
+            color = if (pct != 0) LeicaAmber else LeicaGray,
+            fontSize = 10.sp,
+            fontFamily = FontFamily.Monospace,
+            modifier = Modifier.width(34.dp)
+        )
     }
 }
 

@@ -59,6 +59,9 @@ class SettingsRepository(private val context: Context) {
         val BLACK_MIST_FILTER = stringPreferencesKey("black_mist_filter")
         val BOKEH_SIGNATURE = stringPreferencesKey("leica_bokeh_signature")
         val LOOK_INTENSITY = floatPreferencesKey("look_intensity")
+        val STYLE_TONE = floatPreferencesKey("style_tone")
+        val STYLE_TONALITY = floatPreferencesKey("style_tonality")
+        val STYLE_TEXTURE = floatPreferencesKey("style_texture")
         val AUTO_STRAIGHTEN = booleanPreferencesKey("auto_straighten_enabled")
         val PERSPECTIVE_CONTROL = booleanPreferencesKey("perspective_control_enabled")
         val WATERMARK_FRAME_COLOR = stringPreferencesKey("watermark_frame_color")
@@ -119,6 +122,9 @@ class SettingsRepository(private val context: Context) {
             blackMistFilter = prefs[Keys.BLACK_MIST_FILTER]?.let { n -> BlackMistFilter.entries.find { it.name == n } } ?: BlackMistFilter.OFF,
             leicaBokehSignature = prefs[Keys.BOKEH_SIGNATURE]?.let { n -> LeicaBokehSignature.entries.find { it.name == n } } ?: LeicaBokehSignature.PORTRAIT_75MM,
             lookIntensity = (prefs[Keys.LOOK_INTENSITY] ?: 1.0f).coerceIn(0f, 1f),
+            styleTone = (prefs[Keys.STYLE_TONE] ?: 0f).coerceIn(-1f, 1f),
+            styleTonality = (prefs[Keys.STYLE_TONALITY] ?: 0f).coerceIn(-1f, 1f),
+            styleTexture = (prefs[Keys.STYLE_TEXTURE] ?: 0f).coerceIn(-1f, 1f),
             autoStraightenEnabled = prefs[Keys.AUTO_STRAIGHTEN] ?: false,
             perspectiveControlEnabled = prefs[Keys.PERSPECTIVE_CONTROL] ?: false,
             watermarkFrameColor = prefs[Keys.WATERMARK_FRAME_COLOR]?.let { n -> WatermarkFrameColor.entries.find { it.name == n } } ?: WatermarkFrameColor.WHITE,
@@ -305,6 +311,9 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.BLACK_MIST_FILTER] = s.blackMistFilter.name
             prefs[Keys.BOKEH_SIGNATURE] = s.leicaBokehSignature.name
             prefs[Keys.LOOK_INTENSITY] = s.lookIntensity
+            prefs[Keys.STYLE_TONE] = s.styleTone
+            prefs[Keys.STYLE_TONALITY] = s.styleTonality
+            prefs[Keys.STYLE_TEXTURE] = s.styleTexture
             prefs[Keys.AUTO_STRAIGHTEN] = s.autoStraightenEnabled
             prefs[Keys.PERSPECTIVE_CONTROL] = s.perspectiveControlEnabled
             prefs[Keys.WATERMARK_FRAME_COLOR] = s.watermarkFrameColor.name

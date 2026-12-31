@@ -152,6 +152,9 @@ class MainActivity : ComponentActivity() {
                         blackMistFilter = s.blackMistFilter,
                         leicaBokehSignature = s.leicaBokehSignature,
                         lookIntensity = s.lookIntensity,
+                        styleTone = s.styleTone,
+                        styleTonality = s.styleTonality,
+                        styleTexture = s.styleTexture,
                         autoStraightenEnabled = s.autoStraightenEnabled,
                         perspectiveControlEnabled = s.perspectiveControlEnabled,
                         horizonAngleDegrees = uiState.horizonAngleDegrees,
@@ -728,6 +731,15 @@ class MainActivity : ComponentActivity() {
                         },
                         onLookIntensityChange = { value ->
                             val updated = uiState.settings.copy(lookIntensity = value.coerceIn(0f, 1f))
+                            uiState = uiState.copy(settings = updated)
+                            coroutineScope.launch { settingsRepo.saveSettings(updated) }
+                        },
+                        onPhotoStyleChanged = { tone, tonality, texture ->
+                            val updated = uiState.settings.copy(
+                                styleTone = tone.coerceIn(-1f, 1f),
+                                styleTonality = tonality.coerceIn(-1f, 1f),
+                                styleTexture = texture.coerceIn(-1f, 1f)
+                            )
                             uiState = uiState.copy(settings = updated)
                             coroutineScope.launch { settingsRepo.saveSettings(updated) }
                         },

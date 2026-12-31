@@ -447,7 +447,10 @@ object ColorGrading {
         aperture: Float = 2.0f,
         blackMistFilter: BlackMistFilter = BlackMistFilter.OFF,
         monochromToning: MonochromToning = MonochromToning.NEUTRAL,
-        lens: LensSimulation? = null
+        lens: LensSimulation? = null,
+        styleTone: Float = 0f,
+        styleTonality: Float = 0f,
+        styleTexture: Float = 0f
     ): Bitmap {
         val base = if (!customLutUri.isNullOrBlank()) {
             val lut = CubeLutParser.parseFromUri(context, customLutUri)
@@ -455,7 +458,8 @@ object ColorGrading {
         } else source
         return applyLeitzLook(
             base, look, applyVignette, applyGrain, applyToneCurve, applyHalation,
-            monochromFilter, lookIntensity, aperture, blackMistFilter, monochromToning, lens
+            monochromFilter, lookIntensity, aperture, blackMistFilter, monochromToning, lens,
+            styleTone, styleTonality, styleTexture
         )
     }
 
@@ -471,11 +475,31 @@ object ColorGrading {
         aperture: Float = 2.0f,
         blackMistFilter: BlackMistFilter = BlackMistFilter.OFF,
         monochromToning: MonochromToning = MonochromToning.NEUTRAL,
-        lens: LensSimulation? = null
+        lens: LensSimulation? = null,
+        styleTone: Float = 0f,
+        styleTonality: Float = 0f,
+        styleTexture: Float = 0f
     ): Bitmap {
         val output = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(output)
         val cm = buildColorMatrix(look, monochromFilter, monochromToning)
+        // Leica Photographic Styles custom tuning (Tone / Tonality / Texture)
+        if (styleTone != 0f || styleTonality != 0f || styleTexture != 0f) {
+            val toneOff = styleTone.coerceIn(-1f, 1f) * 26f
+            val warm = styleTonality.coerceIn(-1f, 1f)
+            val texC = 1f + styleTexture.coerceIn(-1f, 1f) * 0.18f
+            val texOff = (-0.5f * texC + 0.5f) * 255f
+            cm.postConcat(
+                ColorMatrix(
+                    floatArrayOf(
+                        texC * (1f + warm * 0.08f), 0f, 0f, 0f, texOff + toneOff,
+                        0f, texC, 0f, 0f, texOff + toneOff,
+                        0f, 0f, texC * (1f - warm * 0.08f), 0f, texOff + toneOff,
+                        0f, 0f, 0f, 1f, 0f
+                    )
+                )
+            )
+        }
         // Subtle lens-specific color warmth & micro-contrast signature
         if (lens != null && look != LeitzLookProfile.MONOCHROM && look != LeitzLookProfile.MONOCHROM_HC && look != LeitzLookProfile.L_LOG) {
             val (lr, lg, lb, lContrast) = when (lens) {

@@ -216,6 +216,9 @@ data class CameraSettings(
     val blackMistFilter: BlackMistFilter = BlackMistFilter.OFF,
     val leicaBokehSignature: LeicaBokehSignature = LeicaBokehSignature.PORTRAIT_75MM,
     val lookIntensity: Float = 1.0f,
+    val styleTone: Float = 0f,       // -1f..+1f (exposure/brightness curve)
+    val styleTonality: Float = 0f,   // -1f..+1f (cool <-> warm)
+    val styleTexture: Float = 0f,    // -1f..+1f (micro-contrast / sharpness)
     val autoStraightenEnabled: Boolean = false,
     val perspectiveControlEnabled: Boolean = false,
     val intervalTimer: IntervalTimerOption = IntervalTimerOption.OFF,
