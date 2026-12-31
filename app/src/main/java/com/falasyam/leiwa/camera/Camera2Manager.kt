@@ -871,7 +871,7 @@ class Camera2Manager(
                 enableGrain = enableGrain,
                 enableToneCurve = enableToneCurve,
                 enableHalation = enableHalation,
-                enableSwirlyBokeh = enableSwirlyBokeh,
+                enableSwirlyBokeh = false, // Avoid warping full-frame video; swirly bokeh is for portrait stills
                 enableCinematic = enableCinematic,
                 starFilter = starFilter,
                 takumarFlare = takumarFlare,

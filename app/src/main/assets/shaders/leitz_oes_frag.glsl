@@ -69,14 +69,17 @@ void main() {
     vec2 centered = vTexCoord - vec2(0.5);
     float dist = length(centered);
 
-    // Optional Vintage Swirly Bokeh / Optical Edge Distortion
+    // Optional Vintage Swirly Bokeh / subtle outer optical twist (smooth falloff, zero center seam)
     vec2 sampleCoord = vTexCoord;
-    if (uEnableSwirlyBokeh > 0.5 && dist > 0.22) {
-        float angle = (dist - 0.22) * 0.16;
-        float s = sin(angle);
-        float c = cos(angle);
-        vec2 rot = vec2(centered.x * c - centered.y * s, centered.x * s + centered.y * c);
-        sampleCoord = clamp(rot + vec2(0.5), 0.0, 1.0);
+    if (uEnableSwirlyBokeh > 0.5) {
+        float swirlMask = smoothstep(0.36, 0.72, dist);
+        if (swirlMask > 0.001) {
+            float angle = swirlMask * 0.06;
+            float s = sin(angle);
+            float c = cos(angle);
+            vec2 rot = vec2(centered.x * c - centered.y * s, centered.x * s + centered.y * c);
+            sampleCoord = clamp(rot + vec2(0.5), 0.0, 1.0);
+        }
     }
 
     vec4 color = texture2D(sTexture, sampleCoord);
