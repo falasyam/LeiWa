@@ -120,7 +120,8 @@ fun CameraScreen(
     onVideoSlowShutterChanged: (VideoSlowShutter) -> Unit = {},
     onToggleVideoCinematic: () -> Unit = {},
     onPhotoStyleChanged: (Float, Float, Float) -> Unit = { _, _, _ -> },
-    onNightStackModeChange: (NightStackMode) -> Unit = {}
+    onNightStackModeChange: (NightStackMode) -> Unit = {},
+    onToggleWatermark: () -> Unit = {}
 ) {
     val haptics = LocalHapticFeedback.current
     val context = LocalContext.current
@@ -775,26 +776,76 @@ fun CameraScreen(
                 }
             }
 
-            // Auto Night Suggestion Pill when scene luminance is low
-            if ((state.currentMode == CameraMode.FOTO || state.currentMode == CameraMode.LEITZ_LOOK || state.currentMode == CameraMode.FASTSHOT) &&
-                avgSceneLuma < 0.24f && !state.settings.leicaMdModeEnabled && !state.isBursting
+            // Top-Center non-overlapping stack (Auto Night, Burst, Audio Meter, Toast)
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 10.dp, start = 76.dp, end = 76.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = 12.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(Color.Black.copy(alpha = 0.65f))
-                        .border(1.dp, LeicaAmber.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
-                        .clickable { onModeSelected(CameraMode.MALAM) }
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                if ((state.currentMode == CameraMode.FOTO || state.currentMode == CameraMode.LEITZ_LOOK || state.currentMode == CameraMode.FASTSHOT) &&
+                    avgSceneLuma < 0.24f && !state.settings.leicaMdModeEnabled && !state.isBursting
                 ) {
-                    Text(
-                        text = "☾ Saran: Mode Malam",
-                        color = LeicaAmber,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color.Black.copy(alpha = 0.65f))
+                            .border(1.dp, LeicaAmber.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
+                            .clickable { onModeSelected(CameraMode.MALAM) }
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "☾ Saran: Mode Malam",
+                            color = LeicaAmber,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+                if (state.isBursting) {
+                    Box(
+                        modifier = Modifier
+                            .background(LeicaRed, RoundedCornerShape(16.dp))
+                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                    ) {
+                        Text("BURST • ${state.burstShotCount}", color = LeicaWhite, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                if (state.currentMode == CameraMode.VIDEO && state.isRecordingVideo) {
+                    Row(
+                        modifier = Modifier
+                            .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(6.dp))
+                            .padding(horizontal = 12.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("L/R", color = LeicaGray, fontSize = 10.sp)
+                        Spacer(Modifier.width(8.dp))
+                        Box(
+                            modifier = Modifier
+                                .width(84.dp)
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(LeicaSurfaceVariant)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .fillMaxWidth(state.audioLevel.coerceIn(0.05f, 1f))
+                                    .background(if (state.audioLevel > 0.8f) LeicaRed else LeicaGreen)
+                            )
+                        }
+                    }
+                }
+                state.lastCapturedInfo?.let { msg ->
+                    Box(
+                        modifier = Modifier
+                            .background(LeicaSurface.copy(alpha = 0.92f), RoundedCornerShape(6.dp))
+                            .border(1.dp, LeicaRed, RoundedCornerShape(6.dp))
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Text(msg, color = LeicaWhite, fontSize = 10.sp, maxLines = 1)
+                    }
                 }
             }
 
@@ -822,44 +873,9 @@ fun CameraScreen(
                 )
             }
 
-            // Burst Shot Badge
-            if (state.isBursting) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = 12.dp)
-                        .background(LeicaRed, RoundedCornerShape(16.dp))
-                        .padding(horizontal = 12.dp, vertical = 4.dp)
-                ) {
-                    Text("BURST • ${state.burstShotCount}", color = LeicaWhite, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                }
-            }
+            // Burst Shot Badge moved into TopCenter stack (prevents overlap)
 
-            // Time-Lapse Start/Stop Control Pill (when Interval Timer != Off)
-            if (state.settings.intervalTimer.seconds > 0) {
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(12.dp)
-                        .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(20.dp))
-                        .clickable { onToggleInterval() }
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .background(if (state.intervalRunning) LeicaRed else LeicaAmber, CircleShape)
-                    )
-                    Text(
-                        text = if (state.intervalRunning) "STOP TL (${state.intervalShotCount})" else "START TL (${state.settings.intervalTimer.label})",
-                        color = LeicaWhite,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-            }
+            // Time-Lapse pill moved into TopStart stack (prevents overlap with exposure readout)
 
 
             // Mode Leica M-D (Pure Analog Shooting — Screen Off Preview)
@@ -901,38 +917,7 @@ fun CameraScreen(
                 }
             }
 
-            // Depth-of-Field (DoF) Scale & Dynamic Hyperfocal Bar (bottom of viewfinder in PRO/MF)
-            if (state.settings.dofScaleEnabled && state.currentMode == CameraMode.PRO && !state.settings.leicaMdModeEnabled) {
-                val fMm = state.activeLens.focalMm.toFloat()
-                val ap = state.activeLens.maxAperture.coerceAtLeast(0.95f)
-                val hyperfocalM = ((fMm * fMm) / (ap * 0.03f)) / 1000f
-                val focusDistM = (0.7f + (1f - state.focusDistance.coerceIn(0f, 1f)) * 9.3f)
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = 18.dp)
-                        .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
-                        .padding(horizontal = 12.dp, vertical = 4.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Box(modifier = Modifier.width(200.dp).height(14.dp)) {
-                        Canvas(modifier = Modifier.fillMaxSize()) {
-                            val y = size.height / 2f
-                            drawLine(LeicaGray.copy(alpha = 0.55f), Offset(0f, y), Offset(size.width, y), 1.5.dp.toPx())
-                            val needleX = (state.focusDistance.coerceIn(0f, 1f)) * size.width
-                            val spread = ((ap / 8f) * 38f).coerceIn(10f, 44f)
-                            drawLine(LeicaAmber.copy(alpha = 0.65f), Offset((needleX - spread).coerceAtLeast(0f), y), Offset((needleX + spread).coerceAtMost(size.width), y), 4.dp.toPx())
-                            drawLine(LeicaRed, Offset(needleX, 0f), Offset(needleX, size.height), 2.dp.toPx())
-                        }
-                    }
-                    Text("∞    5m    3m    2m    1.2m    0.7m", color = LeicaAmber, fontSize = 8.sp, letterSpacing = 0.8.sp)
-                    Text(
-                        "${state.activeLens.focalMm}mm • f/${"%.1f".format(ap)} • H:${"%.1f".format(hyperfocalM)}m • D:${if (focusDistM >= 9.5f) "∞" else "${"%.1f".format(focusDistM)}m"}",
-                        color = LeicaWhite,
-                        fontSize = 9.sp
-                    )
-                }
-            }
+            // DoF Scale moved into BottomCenter non-overlapping stack
 
             // AE/AF Lock Indicator Badge (Amber)
             if (state.isAeAfLocked) {
@@ -1010,34 +995,7 @@ fun CameraScreen(
                 }
             }
 
-            // Live Audio Meter in Video Mode
-            if (state.currentMode == CameraMode.VIDEO && state.isRecordingVideo) {
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = 12.dp)
-                        .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(6.dp))
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("L/R", color = LeicaGray, fontSize = 10.sp)
-                    Spacer(Modifier.width(8.dp))
-                    Box(
-                        modifier = Modifier
-                            .width(90.dp)
-                            .height(6.dp)
-                            .clip(RoundedCornerShape(3.dp))
-                            .background(LeicaSurfaceVariant)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxHeight()
-                                .fillMaxWidth(state.audioLevel.coerceIn(0.05f, 1f))
-                                .background(if (state.audioLevel > 0.8f) LeicaRed else LeicaGreen)
-                        )
-                    }
-                }
-            }
+            // Live Audio Meter moved into TopCenter stack (prevents overlap)
 
             // Shutter Blackout Simulation Overlay (~80ms physical leaf-shutter blink)
             if (shutterBlackoutAlpha > 0.01f) {
@@ -1119,166 +1077,237 @@ fun CameraScreen(
                     else -> "1/${state.shutterSpeedDenominator}"
                 }
                 val evText = if (state.exposureCompensation >= 0) "+${state.exposureCompensation / 2f}" else "${state.exposureCompensation / 2f}"
-                Text(
-                    text = "$ssText   f/${"%.1f".format(state.activeLens.maxAperture)}   ISO ${state.iso}   ${evText}EV",
-                    color = LeicaWhite.copy(alpha = 0.9f),
-                    fontSize = 10.sp,
-                    fontFamily = FontFamily.Monospace,
-                    letterSpacing = 0.6.sp,
+                // Top-Start non-overlapping stack (Exposure Readout + Time-Lapse Pill)
+                Column(
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .padding(start = 10.dp, top = 8.dp)
-                        .background(Color.Black.copy(alpha = 0.50f), RoundedCornerShape(4.dp))
-                        .padding(horizontal = 8.dp, vertical = 3.dp)
-                )
-            }
-
-            // Quick M-Style Look & Grain Switcher Badge (bottom-end of viewfinder)
-            if (!state.settings.leicaMdModeEnabled) {
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(end = 10.dp, bottom = 14.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        .padding(start = 10.dp, top = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = state.activeLook.displayName.split(" ").last(),
-                        color = LeicaAmber,
+                        text = "$ssText   f/${"%.1f".format(state.activeLens.maxAperture)}   ISO ${state.iso}   ${evText}EV",
+                        color = LeicaWhite.copy(alpha = 0.9f),
                         fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace,
+                        letterSpacing = 0.6.sp,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(Color.Black.copy(alpha = 0.68f))
-                            .border(1.dp, LeicaBorder, RoundedCornerShape(4.dp))
-                            .clickable {
-                                val quick = listOf(
-                                    LeitzLookProfile.AUTHENTIC,
-                                    LeitzLookProfile.VIBRANT,
-                                    LeitzLookProfile.MONOCHROM,
-                                    LeitzLookProfile.MONOCHROM_HC
-                                )
-                                val nextIdx = (quick.indexOf(state.activeLook) + 1) % quick.size
-                                onLookSelected(quick[nextIdx])
-                            }
-                            .padding(horizontal = 7.dp, vertical = 3.dp)
+                            .background(Color.Black.copy(alpha = 0.50f), RoundedCornerShape(4.dp))
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
                     )
-                    Text(
-                        text = if (state.settings.filmGrainEnabled) "GRN" else "grn",
-                        color = if (state.settings.filmGrainEnabled) LeicaWhite else LeicaGray,
-                        fontSize = 10.sp,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(Color.Black.copy(alpha = 0.68f))
-                            .border(1.dp, if (state.settings.filmGrainEnabled) LeicaRed else LeicaBorder, RoundedCornerShape(4.dp))
-                            .clickable { onToggleGrain() }
-                            .padding(horizontal = 6.dp, vertical = 3.dp)
-                    )
-                    Text(
-                        text = if (state.focusDistance >= 0.9f) "MACRO" else "macro",
-                        color = if (state.focusDistance >= 0.9f) LeicaBlack else LeicaGray,
-                        fontSize = 10.sp,
-                        fontWeight = if (state.focusDistance >= 0.9f) FontWeight.Bold else FontWeight.Normal,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(if (state.focusDistance >= 0.9f) LeicaAmber else Color.Black.copy(alpha = 0.68f))
-                            .border(1.dp, if (state.focusDistance >= 0.9f) LeicaAmber else LeicaBorder, RoundedCornerShape(4.dp))
-                            .clickable {
-                                if (state.settings.hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onFocusChanged(if (state.focusDistance >= 0.9f) 0.0f else 0.95f)
-                            }
-                            .padding(horizontal = 6.dp, vertical = 3.dp)
-                    )
-                    Text(
-                        text = "BM:${state.settings.blackMistFilter.label}",
-                        color = if (state.settings.blackMistFilter != BlackMistFilter.OFF) LeicaAmber else LeicaGray,
-                        fontSize = 10.sp,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(Color.Black.copy(alpha = 0.68f))
-                            .border(1.dp, if (state.settings.blackMistFilter != BlackMistFilter.OFF) LeicaAmber else LeicaBorder, RoundedCornerShape(4.dp))
-                            .clickable {
-                                val all = BlackMistFilter.entries
-                                val next = all[(all.indexOf(state.settings.blackMistFilter) + 1) % all.size]
-                                onBlackMistFilterChange(next)
-                            }
-                            .padding(horizontal = 6.dp, vertical = 3.dp)
-                    )
-                    Text(
-                        text = "★:${state.settings.starFilter.label}",
-                        color = if (state.settings.starFilter != StarFilter.OFF) LeicaAmber else LeicaGray,
-                        fontSize = 10.sp,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(Color.Black.copy(alpha = 0.68f))
-                            .border(1.dp, if (state.settings.starFilter != StarFilter.OFF) LeicaAmber else LeicaBorder, RoundedCornerShape(4.dp))
-                            .clickable {
-                                val all = StarFilter.entries
-                                val next = all[(all.indexOf(state.settings.starFilter) + 1) % all.size]
-                                onStarFilterChange(next)
-                            }
-                            .padding(horizontal = 6.dp, vertical = 3.dp)
-                    )
-                    Text(
-                        text = "FLR:${state.settings.takumarFlare.label}",
-                        color = if (state.settings.takumarFlare != TakumarFlare.OFF) LeicaAmber else LeicaGray,
-                        fontSize = 10.sp,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(Color.Black.copy(alpha = 0.68f))
-                            .border(1.dp, if (state.settings.takumarFlare != TakumarFlare.OFF) LeicaAmber else LeicaBorder, RoundedCornerShape(4.dp))
-                            .clickable {
-                                val all = TakumarFlare.entries
-                                val next = all[(all.indexOf(state.settings.takumarFlare) + 1) % all.size]
-                                onTakumarFlareChange(next)
-                            }
-                            .padding(horizontal = 6.dp, vertical = 3.dp)
-                    )
-                    if (state.activeLook == LeitzLookProfile.MONOCHROM || state.activeLook == LeitzLookProfile.MONOCHROM_HC || state.activeLook == LeitzLookProfile.BW_NAT) {
-                        Text(
-                            text = "F:${state.settings.monochromFilter.label}",
-                            color = LeicaAmber,
-                            fontSize = 10.sp,
+                    if (state.settings.intervalTimer.seconds > 0) {
+                        Row(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(Color.Black.copy(alpha = 0.68f))
-                                .border(1.dp, LeicaAmber, RoundedCornerShape(4.dp))
-                                .clickable {
-                                    val filters = MonochromOpticalFilter.entries
-                                    val next = filters[(filters.indexOf(state.settings.monochromFilter) + 1) % filters.size]
-                                    onMonochromFilterChange(next)
-                                }
-                                .padding(horizontal = 6.dp, vertical = 3.dp)
-                        )
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(Color.Black.copy(alpha = 0.65f))
+                                .clickable { onToggleInterval() }
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .background(if (state.intervalRunning) LeicaRed else LeicaAmber, CircleShape)
+                            )
+                            Text(
+                                text = if (state.intervalRunning) "STOP TL (${state.intervalShotCount})" else "START TL (${state.settings.intervalTimer.label})",
+                                color = LeicaWhite,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
                 }
             }
 
-            // Lens Simulation Badge
-            Box(
+            // Bottom-Center non-overlapping stack (DoF Scale in PRO + Lens Simulation Badge)
+            Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = 14.dp)
-                    .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(4.dp))
-                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                    .padding(bottom = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Text(
-                    text = state.activeLens.label,
-                    color = LeicaWhite,
-                    fontSize = 11.sp
-                )
-            }
-
-            // Toast Info
-            state.lastCapturedInfo?.let { msg ->
+                if (state.settings.dofScaleEnabled && state.currentMode == CameraMode.PRO && !state.settings.leicaMdModeEnabled) {
+                    val fMm = state.activeLens.focalMm.toFloat()
+                    val ap = state.activeLens.maxAperture.coerceAtLeast(0.95f)
+                    val hyperfocalM = ((fMm * fMm) / (ap * 0.03f)) / 1000f
+                    val focusDistM = (0.7f + (1f - state.focusDistance.coerceIn(0f, 1f)) * 9.3f)
+                    Column(
+                        modifier = Modifier
+                            .background(Color.Black.copy(alpha = 0.62f), RoundedCornerShape(8.dp))
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Box(modifier = Modifier.width(196.dp).height(12.dp)) {
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                val y = size.height / 2f
+                                drawLine(LeicaGray.copy(alpha = 0.55f), Offset(0f, y), Offset(size.width, y), 1.5.dp.toPx())
+                                val needleX = (state.focusDistance.coerceIn(0f, 1f)) * size.width
+                                val spread = ((ap / 8f) * 38f).coerceIn(10f, 44f)
+                                drawLine(LeicaAmber.copy(alpha = 0.65f), Offset((needleX - spread).coerceAtLeast(0f), y), Offset((needleX + spread).coerceAtMost(size.width), y), 4.dp.toPx())
+                                drawLine(LeicaRed, Offset(needleX, 0f), Offset(needleX, size.height), 2.dp.toPx())
+                            }
+                        }
+                        Text("∞    5m    3m    2m    1.2m    0.7m", color = LeicaAmber, fontSize = 8.sp, letterSpacing = 0.8.sp)
+                        Text(
+                            "${state.activeLens.focalMm}mm • f/${"%.1f".format(ap)} • H:${"%.1f".format(hyperfocalM)}m • D:${if (focusDistM >= 9.5f) "∞" else "${"%.1f".format(focusDistM)}m"}",
+                            color = LeicaWhite,
+                            fontSize = 9.sp
+                        )
+                    }
+                }
                 Box(
                     modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = 48.dp)
-                        .background(LeicaSurface.copy(alpha = 0.9f), RoundedCornerShape(6.dp))
-                        .border(1.dp, LeicaRed, RoundedCornerShape(6.dp))
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(4.dp))
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
                 ) {
-                    Text(msg, color = LeicaWhite, fontSize = 11.sp)
+                    Text(
+                        text = state.activeLens.label,
+                        color = LeicaWhite,
+                        fontSize = 11.sp
+                    )
+                }
+            }
+        }
+
+        // Dedicated Quick Optical & Watermark Strip (zero overlap with viewfinder/histogram/lens badge)
+        if (!state.settings.leicaMdModeEnabled) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFF101010))
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (state.settings.leicaWatermarkEnabled) "WM:ON" else "WM:OFF",
+                    color = if (state.settings.leicaWatermarkEnabled) Color.Black else LeicaGray,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(if (state.settings.leicaWatermarkEnabled) LeicaAmber else LeicaSurfaceVariant)
+                        .border(1.dp, if (state.settings.leicaWatermarkEnabled) LeicaAmber else LeicaBorder, RoundedCornerShape(4.dp))
+                        .clickable {
+                            if (state.settings.hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onToggleWatermark()
+                        }
+                        .padding(horizontal = 7.dp, vertical = 4.dp)
+                )
+                Text(
+                    text = state.activeLook.displayName.split(" ").last(),
+                    color = LeicaAmber,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(LeicaSurfaceVariant)
+                        .border(1.dp, LeicaBorder, RoundedCornerShape(4.dp))
+                        .clickable {
+                            val quick = listOf(
+                                LeitzLookProfile.AUTHENTIC,
+                                LeitzLookProfile.VIBRANT,
+                                LeitzLookProfile.LEICA_BLUE,
+                                LeitzLookProfile.LEICA_CHROME,
+                                LeitzLookProfile.BW_NAT,
+                                LeitzLookProfile.MONOCHROM,
+                                LeitzLookProfile.MONOCHROM_HC
+                            )
+                            val nextIdx = (quick.indexOf(state.activeLook) + 1) % quick.size
+                            onLookSelected(quick[nextIdx])
+                        }
+                        .padding(horizontal = 7.dp, vertical = 4.dp)
+                )
+                Text(
+                    text = if (state.settings.filmGrainEnabled) "GRN" else "grn",
+                    color = if (state.settings.filmGrainEnabled) LeicaWhite else LeicaGray,
+                    fontSize = 10.sp,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(LeicaSurfaceVariant)
+                        .border(1.dp, if (state.settings.filmGrainEnabled) LeicaRed else LeicaBorder, RoundedCornerShape(4.dp))
+                        .clickable { onToggleGrain() }
+                        .padding(horizontal = 7.dp, vertical = 4.dp)
+                )
+                Text(
+                    text = if (state.focusDistance >= 0.9f) "MACRO" else "macro",
+                    color = if (state.focusDistance >= 0.9f) LeicaBlack else LeicaGray,
+                    fontSize = 10.sp,
+                    fontWeight = if (state.focusDistance >= 0.9f) FontWeight.Bold else FontWeight.Normal,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(if (state.focusDistance >= 0.9f) LeicaAmber else LeicaSurfaceVariant)
+                        .border(1.dp, if (state.focusDistance >= 0.9f) LeicaAmber else LeicaBorder, RoundedCornerShape(4.dp))
+                        .clickable {
+                            if (state.settings.hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onFocusChanged(if (state.focusDistance >= 0.9f) 0.0f else 0.95f)
+                        }
+                        .padding(horizontal = 7.dp, vertical = 4.dp)
+                )
+                Text(
+                    text = "BM:${state.settings.blackMistFilter.label}",
+                    color = if (state.settings.blackMistFilter != BlackMistFilter.OFF) LeicaAmber else LeicaGray,
+                    fontSize = 10.sp,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(LeicaSurfaceVariant)
+                        .border(1.dp, if (state.settings.blackMistFilter != BlackMistFilter.OFF) LeicaAmber else LeicaBorder, RoundedCornerShape(4.dp))
+                        .clickable {
+                            val all = BlackMistFilter.entries
+                            val next = all[(all.indexOf(state.settings.blackMistFilter) + 1) % all.size]
+                            onBlackMistFilterChange(next)
+                        }
+                        .padding(horizontal = 7.dp, vertical = 4.dp)
+                )
+                Text(
+                    text = "★:${state.settings.starFilter.label}",
+                    color = if (state.settings.starFilter != StarFilter.OFF) LeicaAmber else LeicaGray,
+                    fontSize = 10.sp,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(LeicaSurfaceVariant)
+                        .border(1.dp, if (state.settings.starFilter != StarFilter.OFF) LeicaAmber else LeicaBorder, RoundedCornerShape(4.dp))
+                        .clickable {
+                            val all = StarFilter.entries
+                            val next = all[(all.indexOf(state.settings.starFilter) + 1) % all.size]
+                            onStarFilterChange(next)
+                        }
+                        .padding(horizontal = 7.dp, vertical = 4.dp)
+                )
+                Text(
+                    text = "FLR:${state.settings.takumarFlare.label}",
+                    color = if (state.settings.takumarFlare != TakumarFlare.OFF) LeicaAmber else LeicaGray,
+                    fontSize = 10.sp,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(LeicaSurfaceVariant)
+                        .border(1.dp, if (state.settings.takumarFlare != TakumarFlare.OFF) LeicaAmber else LeicaBorder, RoundedCornerShape(4.dp))
+                        .clickable {
+                            val all = TakumarFlare.entries
+                            val next = all[(all.indexOf(state.settings.takumarFlare) + 1) % all.size]
+                            onTakumarFlareChange(next)
+                        }
+                        .padding(horizontal = 7.dp, vertical = 4.dp)
+                )
+                if (state.activeLook == LeitzLookProfile.MONOCHROM || state.activeLook == LeitzLookProfile.MONOCHROM_HC || state.activeLook == LeitzLookProfile.BW_NAT) {
+                    Text(
+                        text = "F:${state.settings.monochromFilter.label}",
+                        color = LeicaAmber,
+                        fontSize = 10.sp,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(LeicaSurfaceVariant)
+                            .border(1.dp, LeicaAmber, RoundedCornerShape(4.dp))
+                            .clickable {
+                                val filters = MonochromOpticalFilter.entries
+                                val next = filters[(filters.indexOf(state.settings.monochromFilter) + 1) % filters.size]
+                                onMonochromFilterChange(next)
+                            }
+                            .padding(horizontal = 7.dp, vertical = 4.dp)
+                    )
                 }
             }
         }

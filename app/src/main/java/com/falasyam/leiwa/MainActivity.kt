@@ -768,6 +768,15 @@ class MainActivity : ComponentActivity() {
                             uiState = uiState.copy(settings = updated, lastCapturedInfo = "Takumar Flare: ${fl.label}")
                             coroutineScope.launch { settingsRepo.saveSettings(updated) }
                         },
+                        onToggleWatermark = {
+                            val next = !uiState.settings.leicaWatermarkEnabled
+                            val updated = uiState.settings.copy(leicaWatermarkEnabled = next)
+                            uiState = uiState.copy(
+                                settings = updated,
+                                lastCapturedInfo = if (next) "Watermark: ON" else "Watermark: OFF"
+                            )
+                            coroutineScope.launch { settingsRepo.saveSettings(updated) }
+                        },
                         onBokehSignatureChange = { sig ->
                             val updated = uiState.settings.copy(leicaBokehSignature = sig)
                             uiState = uiState.copy(settings = updated, lastCapturedInfo = "Bokeh: ${sig.label}")
