@@ -300,25 +300,39 @@ class GlMediaCodecVideoRecorder(
             GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
             checkGlError("createOesTexture")
 
-            // 6. Optional .cube 3D LUT atlas
-            if (!customLutUri.isNullOrBlank()) {
-                val lut: CubeLut? = CubeLutParser.parseFromUri(context, customLutUri)
-                if (lut != null) {
-                    val atlas = lut.to2DAtlasBitmap()
-                    val ids = IntArray(1)
-                    GLES20.glGenTextures(1, ids, 0)
-                    lutTextureId = ids[0]
-                    GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, lutTextureId)
-                    GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
-                    GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
-                    GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
-                    GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
-                    GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, atlas, 0)
-                    atlas.recycle()
-                    loadedLutSize = lut.size.toFloat()
-                    logger.log("Loaded .cube LUT size=${lut.size}")
+            // 6. Always bind a GL_TEXTURE_2D to unit 1 (real LUT or 1x1 dummy).
+            // Strict Mali-G78 GLES spec throws GL_INVALID_OPERATION (0x502) if
+            // samplerExternalOES (sTexture) and sampler2D (uLutTex) share unit 0,
+            // even when the sampler2D branch is skipped at runtime.
+            val lutIds = IntArray(1)
+            GLES20.glGenTextures(1, lutIds, 0)
+            lutTextureId = lutIds[0]
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, lutTextureId)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+            val loadedLut: CubeLut? = if (!customLutUri.isNullOrBlank()) {
+                CubeLutParser.parseFromUri(context, customLutUri)
+            } else null
+            if (loadedLut != null) {
+                val atlas = loadedLut.to2DAtlasBitmap()
+                GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, atlas, 0)
+                atlas.recycle()
+                loadedLutSize = loadedLut.size.toFloat()
+                logger.log("Loaded .cube LUT size=${loadedLut.size} on unit 1")
+            } else {
+                val dummy = ByteBuffer.allocateDirect(4).apply {
+                    put(byteArrayOf(0, 0, 0, 255.toByte()))
+                    position(0)
                 }
+                GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, 1, 1, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, dummy)
+                loadedLutSize = 0f
+                logger.log("Bound 1x1 dummy GL_TEXTURE_2D on unit 1 (no LUT)")
             }
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+            checkGlError("createLutTexture")
 
             // 7. Color matrix 3x3 column-major + offset
             val cm = ColorGrading.buildColorMatrix(activeLook, monochromFilter, monochromToning).array
@@ -366,16 +380,18 @@ class GlMediaCodecVideoRecorder(
             GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, oesTextureId)
             if (sTextureLoc >= 0) GLES20.glUniform1i(sTextureLoc, 0)
 
-            if (lutTextureId != 0 && loadedLutSize > 1f) {
-                GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
-                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, lutTextureId)
-                if (uLutTexLoc >= 0) GLES20.glUniform1i(uLutTexLoc, 1)
+            // Always keep uLutTex on unit 1 so it never shares unit 0 with samplerExternalOES sTexture
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, lutTextureId)
+            if (uLutTexLoc >= 0) GLES20.glUniform1i(uLutTexLoc, 1)
+            if (loadedLutSize > 1f) {
                 if (uHasLutLoc >= 0) GLES20.glUniform1f(uHasLutLoc, 1f)
                 if (uLutSizeLoc >= 0) GLES20.glUniform1f(uLutSizeLoc, loadedLutSize)
             } else {
                 if (uHasLutLoc >= 0) GLES20.glUniform1f(uHasLutLoc, 0f)
                 if (uLutSizeLoc >= 0) GLES20.glUniform1f(uLutSizeLoc, 0f)
             }
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
 
             val isMono = activeLook == LeitzLookProfile.MONOCHROM || activeLook == LeitzLookProfile.MONOCHROM_HC || activeLook == LeitzLookProfile.BW_NAT
             val (tonR, tonG, tonB) = when (monochromToning) {

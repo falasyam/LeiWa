@@ -251,18 +251,19 @@ class LeitzGlRenderer(
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textureId)
 
-        // Upload custom .cube LUT atlas to GL_TEXTURE1 if URI changed
+        // Always keep uLutTex on unit 1 so it never shares unit 0 with samplerExternalOES sTexture
         syncLutTextureIfNeeded()
+        GLES20.glUniform1i(uLutTexLoc, 1)
         if (lutTextureId != 0 && loadedLutSize > 1f) {
             GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, lutTextureId)
-            GLES20.glUniform1i(uLutTexLoc, 1)
             GLES20.glUniform1f(uHasLutLoc, 1f)
             GLES20.glUniform1f(uLutSizeLoc, loadedLutSize)
         } else {
             GLES20.glUniform1f(uHasLutLoc, 0f)
             GLES20.glUniform1f(uLutSizeLoc, 0f)
         }
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
 
         // Convert Android 4x5 row-major ColorMatrix to GLES 3x3 column-major + offset
         val m = ColorGrading.buildColorMatrix(activeLook, monochromFilter).array
