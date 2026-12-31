@@ -222,6 +222,7 @@ fun CameraScreen(
                         CameraMode.PRO -> "PRO"
                         CameraMode.VIDEO -> if (state.isRecordingVideo) "REC ${formatTime(state.recordingSeconds)}" else "LEITZ CINE"
                         CameraMode.LEITZ_LOOK -> "LEITZ LOOKS"
+                        CameraMode.FASTSHOT -> "FASTSHOT"
                         CameraMode.POTRET -> "POTRET"
                         CameraMode.MALAM -> "MALAM (1/4s)"
                         CameraMode.PANORAMA -> "PANORAMA"
@@ -755,7 +756,7 @@ fun CameraScreen(
             }
 
             // Auto Night Suggestion Pill when scene luminance is low
-            if ((state.currentMode == CameraMode.FOTO || state.currentMode == CameraMode.LEITZ_LOOK) &&
+            if ((state.currentMode == CameraMode.FOTO || state.currentMode == CameraMode.LEITZ_LOOK || state.currentMode == CameraMode.FASTSHOT) &&
                 avgSceneLuma < 0.24f && !state.settings.leicaMdModeEnabled && !state.isBursting
             ) {
                 Box(
@@ -1297,6 +1298,17 @@ fun CameraScreen(
                         managingRecipe = recipe
                     },
                     onLookIntensityChange = onLookIntensityChange
+                )
+                CameraMode.FASTSHOT -> FastshotControlsStrip(
+                    state = state,
+                    onDistanceSelected = { dist ->
+                        if (state.settings.hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onFocusChanged(dist.focusValue)
+                    },
+                    onLensSelected = { lens ->
+                        if (state.settings.hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onLensSelected(lens)
+                    }
                 )
                 CameraMode.VIDEO -> VideoControlsStrip(
                     state = state,
@@ -2024,6 +2036,100 @@ private fun VideoControlsStrip(
                         .clickable(enabled = !isPullingFocus) { onPullFocus() }
                         .padding(horizontal = 9.dp, vertical = 4.dp)
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FastshotControlsStrip(
+    state: CameraUiState,
+    onDistanceSelected: (FastshotDistance) -> Unit,
+    onLensSelected: (LensSimulation) -> Unit
+) {
+    val activeDist = FastshotDistance.entries.minByOrNull {
+        kotlin.math.abs(it.focusValue - state.focusDistance)
+    } ?: FastshotDistance.D_2_0
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(LeicaSurface, RoundedCornerShape(8.dp))
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "ZONE FOCUS • ${activeDist.label}",
+                color = LeicaAmber,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = "AF LOCKED • INSTANT",
+                color = LeicaRed,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+        // Hyperfocal distance presets
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            FastshotDistance.entries.forEach { d ->
+                val selected = d == activeDist
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(if (selected) LeicaAmber else LeicaSurfaceVariant)
+                        .border(1.dp, if (selected) LeicaAmber else LeicaBorder, RoundedCornerShape(6.dp))
+                        .clickable { onDistanceSelected(d) }
+                        .padding(vertical = 6.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = d.label,
+                        color = if (selected) Color.Black else LeicaWhite,
+                        fontSize = 11.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                    )
+                }
+            }
+        }
+        // Quick Street Focal Length selector
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            listOf(
+                LensSimulation.SUMMILUX_28,
+                LensSimulation.SUMMICRON_35,
+                LensSimulation.NOCTILUX_50,
+                LensSimulation.SUMMICRON_75
+            ).forEach { lens ->
+                val selected = state.activeLens == lens
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(if (selected) LeicaRed.copy(alpha = 0.22f) else LeicaSurfaceVariant)
+                        .border(1.dp, if (selected) LeicaRed else LeicaBorder, RoundedCornerShape(6.dp))
+                        .clickable { onLensSelected(lens) }
+                        .padding(vertical = 5.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "${lens.focalMm}mm",
+                        color = if (selected) LeicaRed else LeicaWhite,
+                        fontSize = 11.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                    )
+                }
             }
         }
     }

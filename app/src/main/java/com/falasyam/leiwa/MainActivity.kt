@@ -439,13 +439,18 @@ class MainActivity : ComponentActivity() {
                         onModeSelected = { mode ->
                             val isManual = mode == CameraMode.PRO
                             if (!isManual) cameraManager.setManualWbActive(false)
-                            uiState = uiState.copy(currentMode = mode, isManualMode = isManual)
+                            val nextFocus = if (mode == CameraMode.FASTSHOT && uiState.focusDistance == 0f) {
+                                com.falasyam.leiwa.model.FastshotDistance.D_2_0.focusValue
+                            } else {
+                                uiState.focusDistance
+                            }
+                            uiState = uiState.copy(currentMode = mode, isManualMode = isManual, focusDistance = nextFocus)
                             cameraManager.applyManualParameters(
                                 isManual = isManual,
                                 iso = uiState.iso,
                                 shutterDenominator = uiState.shutterSpeedDenominator,
                                 ev = uiState.exposureCompensation,
-                                focusDistance = uiState.focusDistance,
+                                focusDistance = nextFocus,
                                 whiteBalanceKelvin = uiState.whiteBalanceKelvin,
                                 zoomRatio = uiState.activeLens.zoomRatio,
                                 flashEnabled = uiState.flashEnabled,

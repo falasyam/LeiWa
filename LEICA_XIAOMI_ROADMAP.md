@@ -25,7 +25,7 @@ Daftar fitur khas **Leica × Xiaomi** (12S Ultra / 13 Ultra / 14 Ultra / 15 Ultr
 ## Backlog Fitur Leica × Xiaomi
 
 ### 1. Mode Fastshot (Street Photography)
-- **Status:** `[ ] Belum dikerjakan`
+- **Status:** `[x] Selesai`
 - **Prioritas:** Tinggi
 - **Deskripsi:** Mode *point-and-shoot* instan dengan preset jarak fokus terkunci (*hyperfocal*: `0.6m`, `1.2m`, `2m`, `5m`, `∞`), pilihan focal length cepat (`23 / 28 / 35 / 50 / 75mm`), dan shutter tanpa jeda AF.
 

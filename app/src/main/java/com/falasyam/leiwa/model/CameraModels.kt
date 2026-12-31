@@ -4,10 +4,19 @@ enum class CameraMode(val label: String) {
     VIDEO("VIDEO"),
     LEITZ_LOOK("LEITZ LOOK"),
     FOTO("FOTO"),
+    FASTSHOT("FASTSHOT"),
     PRO("PRO"),
     POTRET("POTRET"),
     MALAM("MALAM"),
     PANORAMA("PANORAMA")
+}
+
+enum class FastshotDistance(val label: String, val focusValue: Float) {
+    D_0_6("0.6m", 0.88f),
+    D_1_2("1.2m", 0.65f),
+    D_2_0("2.0m", 0.45f),
+    D_5_0("5.0m", 0.22f),
+    INFINITY("∞", 0.0f)
 }
 
 enum class LeitzLookProfile(val displayName: String, val contrast: Float, val saturation: Float) {
